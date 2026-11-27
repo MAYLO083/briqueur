@@ -31,7 +31,7 @@
         </div>
 
         <div class="pane" data-pane="ai">
-          <p class="muted">Une seule photo suffit : une intelligence artificielle reconstruit l'objet en 3D, y compris les côtés qu'on ne voit pas (elle les imagine). Ensuite l'appli le transforme en briques.</p>
+          <p class="muted">Une seule photo suffit : une intelligence artificielle détoure l'objet, mesure son relief et reconstruit son volume, puis l'appli le transforme en briques.</p>
           <div class="pick">
             <label class="file">
               <input id="aiCamera" type="file" accept="image/*" capture="environment" />
@@ -44,12 +44,26 @@
           </div>
           <img id="aiPreview" class="aipreview hidden" alt="Photo choisie" />
           <div class="row">
-            <label for="aiProvider">Intelligence artificielle</label>
-            <select id="aiProvider"></select>
+            <label for="aiMode">Où tourne l'IA</label>
+            <select id="aiMode">
+              <option value="device">Sur ton appareil — gratuit, illimité, privé</option>
+              <option value="cloud">Hugging Face — qualité max, quota limité</option>
+            </select>
           </div>
-          <p id="aiNote" class="muted"></p>
-          <details class="help">
-            <summary>Options avancées</summary>
+          <div id="deviceOpts">
+            <p class="muted small">Premier lancement : téléchargement de l'IA (environ 70 Mo, une seule fois). La face visible est fidèle à la photo ; l'arrière est déduit par symétrie.</p>
+            <div class="row">
+              <label for="thick">Épaisseur de l'objet</label>
+              <input id="thick" type="range" min="0.3" max="2.5" step="0.05" value="1.4" />
+            </div>
+          </div>
+          <details id="cloudOpts" class="help hidden" open>
+            <summary>Réglages Hugging Face</summary>
+            <div class="row">
+              <label for="aiProvider">Intelligence artificielle</label>
+              <select id="aiProvider"></select>
+            </div>
+            <p id="aiNote" class="muted"></p>
             <p class="muted">Les IA tournent gratuitement sur <a href="https://huggingface.co" target="_blank" rel="noopener">Hugging Face</a>, avec un quota quotidien partagé. Avec un compte gratuit Hugging Face, colle ici ton jeton d'accès (« Access Token », type lecture) pour avoir plus de quota. Il reste uniquement dans ce navigateur.</p>
             <div class="row">
               <label for="hfToken">Jeton Hugging Face (facultatif)</label>
@@ -57,7 +71,7 @@
             </div>
           </details>
           <button id="aiRun" class="btn primary" disabled>Créer le modèle 3D avec l'IA</button>
-          <p class="muted small">La photo est envoyée à Hugging Face uniquement pour le calcul. Conseil : l'objet entier, bien éclairé, sur un fond simple.</p>
+          <p id="aiPrivacy" class="muted small">La photo ne quitte pas ton appareil. Conseil : l'objet entier, bien éclairé, photographié de face ou de trois quarts.</p>
         </div>
 
         <div class="pane hidden" data-pane="demo">

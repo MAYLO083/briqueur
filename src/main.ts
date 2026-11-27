@@ -3,6 +3,7 @@ import { buildBricks, partsList, UNIT_HEIGHT, type BuildResult, type Unit } from
 import { demoHelmet } from './demo';
 import { photoTo3D, PROVIDERS } from './ai3d';
 import { loadCutout, projectPhotoColors, type Cutout } from './photoColor';
+import { analyzePhoto, buildVolume, type Analysis } from './onDevice';
 import { loadModelFile, parseGltf, voxelizeObject } from './meshVoxel';
 import { allowedColors, PALETTE } from './palette';
 import { drawPlan } from './plan';
@@ -13,7 +14,8 @@ import { crop, hollow, quantize, smoothColors, solidify, type PalGrid, type RGBG
 type Source =
   | { kind: 'demo' }
   | { kind: 'photos'; views: PhotoView[] }
-  | { kind: 'model'; obj: THREE.Object3D; name: string; cutout?: Cutout };
+  | { kind: 'model'; obj: THREE.Object3D; name: string; cutout?: Cutout }
+  | { kind: 'single'; analysis: Analysis };
 
 /** Le modèle a-t-il ses propres couleurs (texture, couleurs de sommets ou matériaux variés) ? */
 function hasOwnColors(obj: THREE.Object3D): boolean {
@@ -91,6 +93,19 @@ const onAiPhoto = (e: Event) => {
 };
 $('aiCamera').addEventListener('change', onAiPhoto);
 $('aiLibrary').addEventListener('change', onAiPhoto);
+const aiMode = $<HTMLSelectElement>('aiMode');
+const updateAiMode = () => {
+  const device = aiMode.value === 'device';
+  $('deviceOpts').classList.toggle('hidden', !device);
+  $('cloudOpts').classList.toggle('hidden', device);
+  $('aiPrivacy').textContent = device
+    ? "La photo ne quitte pas ton appareil. Conseil : l'objet entier, bien éclairé, photographié de face ou de trois quarts."
+    : "La photo est envoyée à Hugging Face uniquement pour le calcul. Conseil : l'objet entier, bien éclairé, sur un fond simple.";
+};
+aiMode.addEventListener('change', updateAiMode);
+updateAiMode();
+$('thick').addEventListener('change', () => { if (source?.kind === 'single') generate(); });
+
 $('aiRun').addEventListener('click', async () => {
   if (!aiPhoto) return;
   const btn = $<HTMLButtonElement>('aiRun');
@@ -98,6 +113,12 @@ $('aiRun').addEventListener('click', async () => {
   $<HTMLButtonElement>('generate').disabled = true;
   try {
     const t0 = performance.now();
+    if (aiMode.value === 'device') {
+      const analysis = await analyzePhoto(aiPhoto, (m) => status(m));
+      setSource({ kind: 'single', analysis }, `Photo analysée sur ton appareil en ${Math.round((performance.now() - t0) / 1000)} s.`);
+      await generate();
+      return;
+    }
     const { glb, provider, cutout } = await photoTo3D(aiPhoto, providerSel.value, tokenInput.value.trim(), (m) => status(m));
     const obj = await parseGltf(glb);
     let cut: Cutout | undefined;
@@ -205,6 +226,10 @@ async function generate() {
     let g: RGBGrid;
     let note = '';
     if (source.kind === 'demo') g = demoHelmet(studs, unitH);
+    else if (source.kind === 'single') {
+      g = buildVolume(source.analysis, { studs, unitH, thickness: Number($<HTMLInputElement>('thick').value) });
+      g = projectPhotoColors(g, unitH, source.analysis.cutout, false);
+    }
     else if (source.kind === 'photos') {
       const dirSel = $<HTMLSelectElement>('direction').value;
       const res = carve(source.views, { studs, unitH, direction: dirSel === 'auto' ? 'auto' : (Number(dirSel) as 1 | -1), brightness: Number($<HTMLInputElement>('bright').value) });
