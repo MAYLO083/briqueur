@@ -1,7 +1,7 @@
 import { COLOR_WORDS, colorHex, colorName } from './colors.ts';
 import { modelImage, partThumb, preload } from './ldraw.ts';
-import { inventory, type ModelDef, type Placement, type Step } from './model.ts';
-import { MODELS } from './models/index.ts';
+import { inventory, refOf, slotOptions, type ModelDef, type Placement, type Step } from './model.ts';
+import { MODELS, THEMES } from './models/index.ts';
 import { part } from './parts.ts';
 import { StepViewer } from './viewer.ts';
 
@@ -12,7 +12,8 @@ const app = document.getElementById('app')!;
 let viewer: StepViewer | null = null;
 let keyHandler: ((e: KeyboardEvent) => void) | null = null;
 
-const TINT: Record<string, string> = { 'fleur-en-pot': '#FBE1EA', voiture: '#DCEAFB', maison: '#E2F2D8' };
+const THEME_TINTS = ['#DCEAFB', '#F4E8D6', '#E2F2D8', '#FBE1EA'];
+const tintOf = (m: ModelDef) => THEME_TINTS[THEMES.findIndex((t) => t.models.includes(m))] ?? '#DCEAFB';
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
 const plural = (n: number, w: string) => `${n} ${w}${n > 1 ? 's' : ''}`;
@@ -26,7 +27,7 @@ const defaults = (m: ModelDef): Colors => Object.fromEntries(m.slots.map((s) => 
 function colorsFrom(m: ModelDef, params: URLSearchParams): Colors {
   return Object.fromEntries(m.slots.map((s) => {
     const v = Number(params.get(s.key));
-    return [s.key, params.has(s.key) && s.options.includes(v) ? v : s.default];
+    return [s.key, params.has(s.key) && slotOptions(m)[s.key].includes(v) ? v : s.default];
   }));
 }
 const query = (c: Colors) => new URLSearchParams(Object.entries(c).map(([k, v]) => [k, String(v)])).toString();
@@ -74,7 +75,7 @@ function search(q: string): SearchResult {
   const colors = defaults(best);
   for (const [re, code] of COLOR_WORDS)
     if (re.test(n)) {
-      const slot = best.slots.find((s) => s.options.includes(code));
+      const slot = best.slots.find((s) => slotOptions(best!)[s.key].includes(code));
       if (slot) colors[slot.key] = code;
       break;
     }
@@ -133,17 +134,18 @@ function homePage(q: string) {
           <input id="q" name="q" type="search" autocomplete="off" placeholder="Une fleur, une voiture rouge…" aria-label="Objet à construire" value="${esc(q)}" />
           <button class="btn" type="submit">Créer</button>
         </form>
-        <div class="chips">${['une fleur', 'une voiture bleue', 'une maison', 'une fleur jaune', 'une voiture verte'].map((s) => `<button class="chip" type="button">${s}</button>`).join('')}</div>
+        <div class="chips">${['une fleur', 'une voiture bleue', 'un sapin', 'une fusée', 'un château', 'un camion jaune', 'un cœur rose'].map((s) => `<button class="chip" type="button">${s}</button>`).join('')}</div>
         <p id="msg" class="notice-msg hidden"></p>
       </section>
-      <h2 class="section-title">Catalogue <small>${plural(MODELS.length, 'modèle')}</small></h2>
-      <div class="grid">${MODELS.map((m) => {
+      ${THEMES.map((t) => `
+      <h2 class="section-title">${esc(t.name)} <small>${plural(t.models.length, 'modèle')}</small></h2>
+      <div class="grid">${t.models.map((m) => {
         const st = stepsOf(m, defaults(m));
-        return `<a class="card" href="#/m/${m.id}" style="--tint:${TINT[m.id] ?? '#DCEAFB'}">
+        return `<a class="card" href="#/m/${m.id}" style="--tint:${tintOf(m)}">
           <div class="pic" data-pic="${m.id}"><div class="skeleton"></div></div>
           <div class="body"><h3>${esc(m.name)}</h3><div class="meta">${plural(allParts(st).length, 'pièce')} · ${plural(st.length, 'étape')}</div></div>
         </a>`;
-      }).join('')}</div>
+      }).join('')}</div>`).join('<div style="height:28px"></div>')}
       ${legal}
     </main>`;
   for (const m of MODELS)
@@ -174,7 +176,7 @@ function inventoryHtml(placements: Placement[]): string {
       <span class="qty">${e.qty}×</span>
       <div class="ph" data-thumb="${e.part}|${e.color}"></div>
       <div class="nm">${esc(part(e.part).name)}</div>
-      <div class="rf">${esc(colorName(e.color))} · réf. ${e.part.replace(/[a-z]$/, '')}</div>
+      <div class="rf">${esc(colorName(e.color))} · réf. ${refOf(e.part)}</div>
     </div>`).join('');
 }
 
@@ -197,7 +199,7 @@ function modelPage(m: ModelDef, colors: Colors) {
     ${topBar('#/')}
     <main class="wrap">
       <section class="model">
-        <div class="stage3d" id="stage" style="--tint:${TINT[m.id] ?? '#DCEAFB'}">
+        <div class="stage3d" id="stage" style="--tint:${tintOf(m)}">
           <div class="loading" id="loading">Chargement des pièces…</div>
           <span class="stage-hint">Fais tourner le modèle avec le doigt</span>
         </div>
@@ -228,7 +230,7 @@ function modelPage(m: ModelDef, colors: Colors) {
     app.querySelector('#slots')!.innerHTML = m.slots.map((s) => `
       <div class="slot">
         <div class="slot-label">${esc(s.label)} <span>${esc(colorName(colors[s.key]))}</span></div>
-        <div class="swatches" role="group" aria-label="${esc(s.label)}">${s.options.map((c) => `
+        <div class="swatches" role="group" aria-label="${esc(s.label)}">${slotOptions(m)[s.key].map((c) => `
           <button class="swatch" data-slot="${s.key}" data-color="${c}" aria-pressed="${c === colors[s.key]}" title="${esc(colorName(c))}" style="background:${colorHex(c)}"></button>`).join('')}
         </div>
       </div>`).join('');

@@ -26,7 +26,9 @@ npm run dev
 | `src/main.ts` | Accueil + recherche, fiche du modèle, notice. |
 | `public/ldraw/` | Pièces 3D empaquetées (bibliothèque LDraw). |
 | `tools/ldraw.mjs` | Outil : mesurer et empaqueter des pièces depuis la bibliothèque LDraw complète. |
-| `tools/validate.ts` | Outil : vérifie tous les modèles (aucune pièce qui se traverse, tout est emboîté, un seul bloc). |
+| `tools/validate.ts` | Outil : vérifie tous les modèles (chaque pièce existe vraiment dans sa couleur, aucune pièce qui se traverse, tout est emboîté — y compris la règle « pas de tenons sur la partie inclinée des pentes » —, un seul bloc, et chaque couleur proposée reste réalisable). Lancé automatiquement à chaque mise en ligne. |
+| `tools/availability.mjs` | Outil : extrait de la base publique Rebrickable les couleurs réellement produites pour chaque pièce → `src/data/availability.ts`. |
+| `src/data/availability.ts` | Couleurs réelles de chaque pièce (généré). L'appli ne propose que ces couleurs. |
 
 ## Ajouter un modèle
 
@@ -34,7 +36,7 @@ npm run dev
    (x, z en tenons ; y en plaques, 1 brique = 3 plaques ; l'avant du modèle est du côté z = 0).
 2. L'ajouter dans `src/models/index.ts`.
 3. Vérifier : `node tools/validate.ts`.
-4. Nouvelle pièce ? L'ajouter à `src/parts.ts` puis l'empaqueter
+4. Nouvelle pièce ? L'ajouter à `src/parts.ts`, régénérer les couleurs réelles (`RB_DIR=<csv Rebrickable> node tools/availability.mjs`) puis l'empaqueter
    (`LDRAW_DIR=<dossier ldraw> node tools/ldraw.mjs pack <référence>`), bibliothèque sur https://library.ldraw.org.
 
 ## Mentions

@@ -2,6 +2,7 @@
 // Géométrie 3D : bibliothèque LDraw (CC BY 4.0), empaquetée dans public/ldraw/parts.
 // w = largeur (axe x) et d = profondeur (axe z) en tenons, h = hauteur en plaques (1 brique = 3 plaques).
 // origin : 'top' = origine LDraw sur le dessus de la pièce, 'bottom' = sous la pièce.
+// Pentes : sans rotation, la partie inclinée regarde vers l'avant (-z) ; rot 1 → -x, rot 2 → +z, rot 3 → +x.
 // dz : décalage de l'origine LDraw par rapport au centre de l'empreinte (unités LDraw, pièce non tournée).
 // decor : la pièce déborde de son empreinte (feuilles, roues…) : pas de contrôle de collision.
 
@@ -17,6 +18,10 @@ export interface PartDef {
   decor?: boolean;
   /** pas de tenons sur le dessus */
   smooth?: boolean;
+  /** seules les N rangées arrière portent des tenons (pentes : la partie inclinée n'en a pas) */
+  studRows?: number;
+  /** seules les N rangées arrière s'emboîtent par-dessous (pentes inversées) */
+  bottomRows?: number;
 }
 
 const P = (id: string, name: string, cat: PartCategory, w: number, d: number, h: number, extra: Partial<PartDef> = {}): PartDef =>
@@ -61,11 +66,11 @@ const LIST: PartDef[] = [
   P('2412b', 'Tuile grille 1×2', 'tuile', 2, 1, 1, { smooth: true }),
   P('98138', 'Tuile ronde 1×1', 'tuile', 1, 1, 1, { smooth: true }),
   // Pentes
-  P('3040b', 'Pente 45° 2×1', 'pente', 1, 2, 3, { dz: 10 }),
-  P('3039', 'Pente 45° 2×2', 'pente', 2, 2, 3, { dz: 10 }),
-  P('3038', 'Pente 45° 2×3', 'pente', 3, 2, 3, { dz: 10 }),
-  P('3037', 'Pente 45° 2×4', 'pente', 4, 2, 3, { dz: 10 }),
-  P('3665a', 'Pente inversée 45° 2×1', 'pente', 1, 2, 3, { dz: 10 }),
+  P('3040b', 'Pente 45° 2×1', 'pente', 1, 2, 3, { dz: 10, studRows: 1 }),
+  P('3039', 'Pente 45° 2×2', 'pente', 2, 2, 3, { dz: 10, studRows: 1 }),
+  P('3038', 'Pente 45° 2×3', 'pente', 3, 2, 3, { dz: 10, studRows: 1 }),
+  P('3037', 'Pente 45° 2×4', 'pente', 4, 2, 3, { dz: 10, studRows: 1 }),
+  P('3665a', 'Pente inversée 45° 2×1', 'pente', 1, 2, 3, { dz: 10, bottomRows: 1 }),
   P('3043', 'Faîtière 45° 2×2', 'pente', 2, 2, 3, { smooth: true }),
   P('3044b', 'Faîtière 45° 1×2', 'pente', 1, 2, 3, { smooth: true }),
   P('54200', 'Pente 30° 1×1', 'pente', 1, 1, 2, { origin: 'bottom', smooth: true }),

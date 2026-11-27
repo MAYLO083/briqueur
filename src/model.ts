@@ -1,4 +1,12 @@
+import { AVAILABILITY } from './data/availability.ts';
 import { part } from './parts.ts';
+
+/** La pièce a-t-elle réellement été produite dans cette couleur ? (base Rebrickable) */
+export function exists(id: string, color: number): boolean {
+  return AVAILABILITY[id]?.colors.includes(color) ?? false;
+}
+/** Référence commerciale (Rebrickable / BrickLink) de la pièce. */
+export const refOf = (id: string) => AVAILABILITY[id]?.rb ?? id;
 
 // Description d'un modèle : une suite d'étapes, chacune ajoutant quelques pièces.
 // Coordonnées « grille » : x et z en tenons (coin de l'empreinte), y en plaques (dessous de la pièce),
@@ -15,7 +23,13 @@ export interface Placement {
   box?: { x0: number; x1: number; y0: number; y1: number; z0: number; z1: number };
   /** pièce qui déborde (feuilles…) : sert d'appui mais n'entre pas dans le contrôle de collision */
   decor?: boolean;
+  /** zone du dessus portant des tenons (null = aucun tenon ; absent = tout le dessus) */
+  studs?: Rect | null;
+  /** zone du dessous qui s'emboîte (absent = tout le dessous) */
+  under?: Rect;
 }
+
+export interface Rect { x0: number; x1: number; z0: number; z1: number }
 
 export interface Step {
   add: Placement[];
@@ -57,11 +71,17 @@ export function at(id: string, color: number, x: number, y: number, z: number, r
   const dz = p.dz ?? 0;
   const ox = cx + c * dz, oz = cz + i * dz;
   const oy = -(p.origin === 'top' ? y + p.h : y) * 8;
+  const full: Rect = { x0: x, x1: x + W, z0: z, z1: z + D };
+  // rangées « arrière » (côté opposé à la pente) : rot 0 → +z, 1 → +x, 2 → -z, 3 → -x
+  const back = (k: number): Rect =>
+    r === 0 ? { ...full, z0: full.z1 - k } : r === 1 ? { ...full, x0: full.x1 - k } : r === 2 ? { ...full, z1: full.z0 + k } : { ...full, x1: full.x0 + k };
   return {
     part: id, color,
     m: [a, 0, c, 0, 1, 0, g, 0, i, ox, oy, oz],
     box: { x0: x, x1: x + W, y0: y, y1: y + p.h, z0: z, z1: z + D },
     decor: p.decor,
+    studs: p.smooth ? null : p.studRows ? back(p.studRows) : undefined,
+    under: p.bottomRows ? back(p.bottomRows) : undefined,
   };
 }
 
@@ -93,6 +113,8 @@ export function validate(steps: Step[]): Problem[] {
   const problems: Problem[] = [];
   const all: Array<{ p: Placement; s: number }> = [];
   steps.forEach((st, s) => st.add.forEach((p) => all.push({ p, s })));
+  for (const { p, s } of all)
+    if (!exists(p.part, p.color)) problems.push({ step: s + 1, part: p.part, message: `n'existe pas en couleur ${p.color}` });
   const boxed = all.filter((e) => e.p.box);
   const ground = Math.min(...boxed.map((e) => e.p.box!.y0));
   // collisions
@@ -112,10 +134,14 @@ export function validate(steps: Step[]): Problem[] {
     for (let j = 0; j < boxed.length; j++) {
       if (i === j) continue;
       const b = boxed[j].p.box!;
-      const xz = overlap(a.x0, a.x1, b.x0, b.x1) && overlap(a.z0, a.z1, b.z0, b.z1);
-      if (!xz) continue;
-      const below = Math.abs(b.y1 - a.y0) < 1e-6 && !part(boxed[j].p.part).smooth;
-      const above = Math.abs(a.y1 - b.y0) < 1e-6 && !part(boxed[i].p.part).smooth;
+      // emboîtement : tenons de la pièce du dessous dans le dessous de la pièce du dessus
+      const fits = (lower: Placement, upper: Placement) => {
+        if (lower.studs === null) return false;
+        const s = lower.studs ?? lower.box!, u = upper.under ?? upper.box!;
+        return overlap(s.x0, s.x1, u.x0, u.x1) && overlap(s.z0, s.z1, u.z0, u.z1);
+      };
+      const below = Math.abs(b.y1 - a.y0) < 1e-6 && fits(boxed[j].p, boxed[i].p);
+      const above = Math.abs(a.y1 - b.y0) < 1e-6 && fits(boxed[i].p, boxed[j].p);
       if (below || above) { held = true; parent[find(i)] = find(j); }
     }
     if (!held) problems.push({ step: boxed[i].s + 1, part: boxed[i].p.part, message: 'ne repose sur rien' });
@@ -123,6 +149,23 @@ export function validate(steps: Step[]): Problem[] {
   const roots = new Set(boxed.map((_, i) => find(i)));
   if (roots.size > 1) problems.push({ step: 0, part: '', message: `${roots.size} blocs séparés` });
   return problems;
+}
+
+/**
+ * Couleurs réellement proposables pour chaque emplacement : une couleur n'est gardée que si
+ * TOUTES les pièces concernées existent dans cette couleur (les autres emplacements gardant
+ * leur couleur par défaut).
+ */
+const optionCache = new Map<string, Record<string, number[]>>();
+export function slotOptions(m: ModelDef): Record<string, number[]> {
+  let r = optionCache.get(m.id);
+  if (r) return r;
+  r = {};
+  const base = Object.fromEntries(m.slots.map((s) => [s.key, s.default]));
+  for (const s of m.slots)
+    r[s.key] = s.options.filter((c) => m.build({ ...base, [s.key]: c }).every((st) => st.add.every((p) => exists(p.part, p.color))));
+  optionCache.set(m.id, r);
+  return r;
 }
 
 /** Inventaire : pièces identiques regroupées (même référence, même couleur). */
