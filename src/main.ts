@@ -12,7 +12,7 @@ const app = document.getElementById('app')!;
 let viewer: StepViewer | null = null;
 let keyHandler: ((e: KeyboardEvent) => void) | null = null;
 
-const THEME_TINTS = ['#DCEAFB', '#F4E8D6', '#E2F2D8', '#FBE1EA'];
+const THEME_TINTS = ['#DCEAFB', '#F4E8D6', '#E2F2D8', '#FBE1EA', '#ECE4FA'];
 const tintOf = (m: ModelDef) => THEME_TINTS[THEMES.findIndex((t) => t.models.includes(m))] ?? '#DCEAFB';
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();

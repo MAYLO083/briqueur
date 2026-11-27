@@ -103,3 +103,49 @@ export const cactus: ModelDef = {
     step(at('15068', plant, 1, 26, 1)),
   ],
 };
+
+export const bonhomme: ModelDef = {
+  id: 'bonhomme-de-neige',
+  name: 'Bonhomme de neige',
+  keywords: ['bonhomme de neige', 'bonhomme', 'neige', 'hiver', 'froid', 'flocon', 'snowman'],
+  description: 'Un bonhomme de neige avec haut-de-forme, écharpe et bras en bois, à côté d\'un petit sapin.',
+  slots: [
+    { key: 'scarf', label: 'Écharpe', default: 4, options: [4, 1, 2, 14, 29, 25] },
+    { key: 'hat', label: 'Chapeau', default: 0, options: [0, 4, 1, 72] },
+    { key: 'ground', label: 'Sol', default: 322, options: [322, 15, 1, 71] },
+  ],
+  build: ({ scarf, hat, ground }) => [
+    step(at('3036', ground, 0, 0, 0)),
+    // grosse boule
+    step(at('3031', 15, 2, 1, 1)),
+    step(at('3001', 15, 2, 2, 1), at('3001', 15, 2, 2, 3)),
+    step(at('3039', 15, 2, 5, 1), at('3039', 15, 4, 5, 1), at('3039', 15, 2, 5, 3, 2), at('3039', 15, 4, 5, 3, 2)),
+    // boule du milieu, bras et écharpe
+    step(at('3941', 15, 3, 8, 2), at('3941', 15, 3, 11, 2)),
+    step(at('3666', 70, 1, 14, 3), at('3023b', scarf, 3, 14, 2)),
+    // tête et chapeau
+    step(at('30367a', 15, 3, 15, 2)),
+    step(at('4032a', hat, 3, 18, 2), at('87580', hat, 3, 19, 2), at('3062b', hat, 3.5, 20, 2.5)),
+    step(at('4589', 2, 7, 1, 4), at('4589', 2, 7, 4, 4), at('6141', 15, 0, 1, 0), at('6141', 15, 1, 1, 0), at('6141', 15, 0, 1, 1)),
+  ],
+};
+
+export const tournesol: ModelDef = {
+  id: 'tournesol',
+  name: 'Tournesol',
+  keywords: ['tournesol', 'soleil', 'grande fleur', 'ete', 'champ', 'graines'],
+  description: 'Un grand tournesol à feuilles, son cœur de graines tourné vers le ciel, dans son pot.',
+  slots: [
+    { key: 'petals', label: 'Pétales', default: 14, options: [14, 25, 4, 15] },
+    { key: 'pot', label: 'Pot', default: 484, options: [484, 15, 1, 72, 4, 0, 19] },
+  ],
+  build: ({ petals, pot }) => [
+    ...pot4(pot),
+    step(at('3941', 2, 1, 8, 1)),
+    step(at('3666', 2, -1, 11, 1), at('2423', 2, -1, 12, 1, 1), at('2423', 2, 4, 12, 1, 3)),
+    step(at('3941', 2, 1, 12, 1), at('3941', 2, 1, 15, 1), at('3941', 2, 1, 18, 1)),
+    step(at('3958', petals, -1, 21, -1)),
+    step(at('3031', 70, 0, 22, 0)),
+    step(at('4032a', 308, 1, 23, 1)),
+  ],
+};

@@ -27,6 +27,7 @@ npm run dev
 | `public/ldraw/` | Pièces 3D empaquetées (bibliothèque LDraw). |
 | `tools/ldraw.mjs` | Outil : mesurer et empaqueter des pièces depuis la bibliothèque LDraw complète. |
 | `tools/validate.ts` | Outil : vérifie tous les modèles (chaque pièce existe vraiment dans sa couleur, aucune pièce qui se traverse, tout est emboîté — y compris la règle « pas de tenons sur la partie inclinée des pentes » —, un seul bloc, et chaque couleur proposée reste réalisable). Lancé automatiquement à chaque mise en ligne. |
+| `tools/colors-of.ts` | Outil : `node tools/colors-of.ts 3001 3039` affiche les couleurs réellement produites de ces pièces (pratique pour concevoir un modèle). |
 | `tools/availability.mjs` | Outil : extrait de la base publique Rebrickable les couleurs réellement produites pour chaque pièce → `src/data/availability.ts`. |
 | `src/data/availability.ts` | Couleurs réelles de chaque pièce (généré). L'appli ne propose que ces couleurs. |
 

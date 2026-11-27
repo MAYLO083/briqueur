@@ -16,7 +16,7 @@ function wheels(x: number, y: number, z: number, rim: number, tyre: number): Pla
 export const car: ModelDef = {
   id: 'voiture',
   name: 'Voiture décapotable',
-  keywords: ['voiture', 'auto', 'automobile', 'decapotable', 'cabriolet', 'bolide', 'course', 'vehicule', 'car'],
+  keywords: ['voiture', 'auto', 'automobile', 'decapotable', 'cabriolet', 'vehicule', 'car'],
   description: 'Un petit cabriolet avec volant, siège et phares, monté sur quatre roues qui tournent.',
   slots: [
     { key: 'body', label: 'Carrosserie', default: 4, options: [4, 1, 14, 2, 15, 0, 25, 322] },
