@@ -40,8 +40,8 @@ export const house: ModelDef = {
       step(at('3037', roof, 0, 11, 3, 2), at('3037', roof, 4, 11, 3, 2)),
       step(at('3043', roof, 0, 14, 2), at('3043', roof, 2, 14, 2), at('3043', roof, 4, 14, 2), at('3043', roof, 6, 14, 2)),
       // Jardin
-      step(at('32607', LEAF, 0, 1, 0), at('33291', FLOWER, 1, 1, 0), at('33291', FLOWER2, 2, 1, 0)),
-      step(at('32607', LEAF, 7, 1, 0, 1), at('24866', FLOWER, 6, 1, 0), at('6141', LEAF, 5, 1, 0)),
+      step(at('32607', LEAF, 0, 1, 0, 1), at('33291', FLOWER, 1, 1, 0), at('33291', FLOWER2, 2, 1, 0)),
+      step(at('32607', LEAF, 7, 1, 0), at('24866', FLOWER, 6, 1, 0), at('6141', LEAF, 5, 1, 0)),
     ];
   },
 };

@@ -151,7 +151,8 @@ img { display: block; max-width: 100%; }
 .steptext { text-align: center; font-weight: 800; color: var(--muted); font-size: 15px; }
 .steptext b { color: var(--ink); font-size: 20px; display: block; }
 .done {
-  position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+  /* au-dessus de la vue 3D (le canvas est ajouté après dans la page), en bas pour laisser voir le modèle fini */
+  position: absolute; inset: 0; z-index: 6; display: grid; place-items: end center; padding-bottom: 18px; pointer-events: none;
 }
 .done .bubble { pointer-events: auto; background: var(--paper); border-radius: 26px; padding: 22px 26px; text-align: center; box-shadow: var(--shadow); max-width: 340px; margin: 0 16px; animation: pop .35s ease-out; }
 .done h2 { margin: 0 0 6px; font-size: 28px; font-weight: 900; }

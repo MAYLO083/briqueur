@@ -1,4 +1,5 @@
 import { AVAILABILITY } from './data/availability.ts';
+import { BOUNDS } from './data/bounds.ts';
 import { part } from './parts.ts';
 
 /** La pièce a-t-elle réellement été produite dans cette couleur ? (base Rebrickable) */
@@ -109,6 +110,30 @@ export interface Problem { step: number; part: string; message: string }
 
 const overlap = (a0: number, a1: number, b0: number, b1: number) => Math.min(a1, b1) - Math.max(a0, b0) > 1e-6;
 
+// Assemblages voulus qui s'interpénètrent : jante dans son pneu, roue enfilée sur le picot du porte-roues.
+const MOUNTS: Record<string, string[]> = { '4624': ['3641', '4600'], '3641': ['4624', '4600'], '4600': ['4624', '3641'] };
+const mounted = (a: Placement, b: Placement) => MOUNTS[a.part]?.includes(b.part) ?? false;
+
+/**
+ * Volume réellement occupé (en tenons / plaques) d'après la géométrie LDraw de la pièce.
+ * Ce qui descend sous la base d'une pièce posée (tige d'une fleur plantée dans un tenon creux) est ignoré.
+ */
+export function realBox(p: Placement): NonNullable<Placement['box']> {
+  const b = BOUNDS[p.part] ?? [-10, -4, -10, 10, 8, 10];
+  const m = p.m;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const lx of [b[0], b[3]]) for (const ly of [b[1], b[4]]) for (const lz of [b[2], b[5]]) {
+    const X = m[0] * lx + m[1] * ly + m[2] * lz + m[9];
+    const Y = m[3] * lx + m[4] * ly + m[5] * lz + m[10];
+    const Z = m[6] * lx + m[7] * ly + m[8] * lz + m[11];
+    x0 = Math.min(x0, X / 20); x1 = Math.max(x1, X / 20);
+    z0 = Math.min(z0, Z / 20); z1 = Math.max(z1, Z / 20);
+    y0 = Math.min(y0, -Y / 8); y1 = Math.max(y1, -Y / 8);
+  }
+  if (p.box) y0 = Math.max(y0, p.box.y0);
+  return { x0, x1, y0, y1, z0, z1 };
+}
+
 export function validate(steps: Step[]): Problem[] {
   const problems: Problem[] = [];
   const all: Array<{ p: Placement; s: number }> = [];
@@ -125,6 +150,21 @@ export function validate(steps: Step[]): Problem[] {
       if (overlap(a.x0, a.x1, b.x0, b.x1) && overlap(a.y0, a.y1, b.y0, b.y1) && overlap(a.z0, a.z1, b.z0, b.z1))
         problems.push({ step: boxed[j].s + 1, part: boxed[j].p.part, message: `traverse ${boxed[i].p.part} (étape ${boxed[i].s + 1})` });
     }
+  // collisions des pièces qui débordent de la grille (feuillages, fleurs, roues, volant) :
+  // on prend leur vraie forme 3D (boîte englobante LDraw orientée par la matrice)
+  const real = all.filter((e) => (e.p.decor || !e.p.box) && e.p.part !== '60601');
+  for (const r of real) {
+    const a = realBox(r.p);
+    for (const o of all) {
+      if (o === r || o.p.part === '60601' || mounted(r.p, o.p)) continue;
+      if (real.includes(o) && real.indexOf(o) < real.indexOf(r)) continue; // paire déjà vue
+      const b = o.p.decor || !o.p.box ? realBox(o.p) : o.p.box;
+      // tolérances : 1 unité LDraw à l'horizontale, un demi-tenon de hauteur (les tenons s'emboîtent)
+      if (Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 0.05 && Math.min(a.z1, b.z1) - Math.max(a.z0, b.z0) > 0.05
+        && Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 0.55)
+        problems.push({ step: r.s + 1, part: r.p.part, message: `déborde dans ${o.p.part} (étape ${o.s + 1})` });
+    }
+  }
   // tenue + bloc unique
   const parent = boxed.map((_, i) => i);
   const find = (k: number): number => (parent[k] === k ? k : (parent[k] = find(parent[k])));

@@ -25,8 +25,8 @@ npm run dev
 | `src/viewer.ts` | Vue 3D de la notice : pièces qui se posent, caméra qui suit la construction. |
 | `src/main.ts` | Accueil + recherche, fiche du modèle, notice. |
 | `public/ldraw/` | Pièces 3D empaquetées (bibliothèque LDraw). |
-| `tools/ldraw.mjs` | Outil : mesurer et empaqueter des pièces depuis la bibliothèque LDraw complète. |
-| `tools/validate.ts` | Outil : vérifie tous les modèles (chaque pièce existe vraiment dans sa couleur, aucune pièce qui se traverse, tout est emboîté — y compris la règle « pas de tenons sur la partie inclinée des pentes » —, un seul bloc, et chaque couleur proposée reste réalisable). Lancé automatiquement à chaque mise en ligne. |
+| `tools/ldraw.mjs` | Outil : mesurer et empaqueter des pièces depuis la bibliothèque LDraw complète ; `bounds` régénère `src/data/bounds.ts` (vraie forme de chaque pièce). |
+| `tools/validate.ts` | Outil : vérifie tous les modèles (chaque pièce existe vraiment dans sa couleur, aucune pièce qui se traverse — y compris les feuillages, fleurs et roues qui débordent de la grille, contrôlés d'après leur vraie forme 3D —, tout est emboîté — y compris la règle « pas de tenons sur la partie inclinée des pentes » —, un seul bloc, et chaque couleur proposée reste réalisable). Lancé automatiquement à chaque mise en ligne. |
 | `tools/colors-of.ts` | Outil : `node tools/colors-of.ts 3001 3039` affiche les couleurs réellement produites de ces pièces (pratique pour concevoir un modèle). |
 | `tools/availability.mjs` | Outil : extrait de la base publique Rebrickable les couleurs réellement produites pour chaque pièce → `src/data/availability.ts`. |
 | `src/data/availability.ts` | Couleurs réelles de chaque pièce (généré). L'appli ne propose que ces couleurs. |
@@ -38,7 +38,7 @@ npm run dev
 2. L'ajouter dans `src/models/index.ts`.
 3. Vérifier : `node tools/validate.ts`.
 4. Nouvelle pièce ? L'ajouter à `src/parts.ts`, régénérer les couleurs réelles (`RB_DIR=<csv Rebrickable> node tools/availability.mjs`) puis l'empaqueter
-   (`LDRAW_DIR=<dossier ldraw> node tools/ldraw.mjs pack <référence>`), bibliothèque sur https://library.ldraw.org.
+   (`LDRAW_DIR=<dossier ldraw> node tools/ldraw.mjs pack <référence>`, puis `… bounds`), bibliothèque sur https://library.ldraw.org.
 
 ## Mentions
 

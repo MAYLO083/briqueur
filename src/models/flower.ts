@@ -38,8 +38,8 @@ export const flower: ModelDef = {
         at('3069b', pot, 0, 8, 1, 1), at('3069b', pot, 3, 8, 1, 1),
       ),
       // Les plantes
-      step(at('2423', LEAF, 1, 8, 2, 2)),
-      step(at('3062b', STEM, 2, 8, 1), at('32607', 10, 2, 11, 1, 3), at('33291', small, 2, 12, 1)),
+      step(at('3062b', STEM, 1, 8, 2), at('32607', LEAF, 1, 11, 2, 2)),
+      step(at('3062b', STEM, 2, 8, 1), at('32607', 10, 2, 11, 1), at('33291', small, 2, 12, 1)),
       step(at('3062b', STEM, 2, 8, 2), at('3062b', STEM, 2, 11, 2), at('24866', small, 2, 14, 2)),
       step(at('3062b', STEM, 1, 8, 1), at('3062b', STEM, 1, 11, 1), at('3062b', STEM, 1, 14, 1)),
       step(at('2423', STEM, 1, 17, 1, 1), at('3062b', STEM, 1, 18, 1), at('3062b', STEM, 1, 21, 1)),

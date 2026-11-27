@@ -90,6 +90,17 @@ if (cmd === 'info') {
     const r = (x) => Math.round(x * 10) / 10;
     console.log(`${id.padEnd(10)} ${title(id).padEnd(52)} x[${r(b.min[0])},${r(b.max[0])}] y[${r(b.min[1])},${r(b.max[1])}] z[${r(b.min[2])},${r(b.max[2])}]`);
   }
+} else if (cmd === 'bounds') {
+  // boîte englobante réelle de chaque pièce empaquetée -> src/data/bounds.ts (contrôle des collisions)
+  const ids = readdirSync(join(OUT, 'parts')).filter((f) => f.endsWith('.mpd')).map((f) => f.slice(0, -4)).sort();
+  const r = (x) => Math.round(x * 10) / 10;
+  const rows = ids.map((id) => {
+    const b = bbox(`${id}.dat`);
+    return `  '${id}': [${[...b.min, ...b.max].map(r).join(', ')}],`;
+  });
+  writeFileSync(join(ROOT, 'src', 'data', 'bounds.ts'),
+    `// Généré par tools/ldraw.mjs bounds : boîte englobante réelle de chaque pièce (unités LDraw,\n// repère de la pièce) : [xmin, ymin, zmin, xmax, ymax, zmax].\nexport const BOUNDS: Record<string, number[]> = {\n${rows.join('\n')}\n};\n`);
+  console.log(`${ids.length} pièces mesurées`);
 } else if (cmd === 'pack') {
   mkdirSync(join(OUT, 'parts'), { recursive: true });
   for (const id of args) {
