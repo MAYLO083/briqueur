@@ -49,6 +49,8 @@ export interface ModelDef {
   /** couleurs personnalisables */
   slots: ColorSlot[];
   build: (c: Record<string, number>) => Step[];
+  /** modèle généré à partir d'une forme : n'utilise que des pièces existant dans chaque couleur */
+  generated?: boolean;
 }
 
 // Rotations d'un quart de tour autour de l'axe vertical (LDraw).
@@ -142,14 +144,29 @@ export function validate(steps: Step[]): Problem[] {
     if (!exists(p.part, p.color)) problems.push({ step: s + 1, part: p.part, message: `n'existe pas en couleur ${p.color}` });
   const boxed = all.filter((e) => e.p.box);
   const ground = Math.min(...boxed.map((e) => e.p.box!.y0));
-  // collisions
-  for (let i = 0; i < boxed.length; i++)
-    for (let j = i + 1; j < boxed.length; j++) {
-      if (boxed[i].p.decor || boxed[j].p.decor) continue;
-      const a = boxed[i].p.box!, b = boxed[j].p.box!;
-      if (overlap(a.x0, a.x1, b.x0, b.x1) && overlap(a.y0, a.y1, b.y0, b.y1) && overlap(a.z0, a.z1, b.z0, b.z1))
-        problems.push({ step: boxed[j].s + 1, part: boxed[j].p.part, message: `traverse ${boxed[i].p.part} (étape ${boxed[i].s + 1})` });
-    }
+  // collisions (grille de cases pour rester rapide avec des milliers de pièces)
+  const cells = new Map<string, number[]>();
+  const seen = new Set<number>();
+  boxed.forEach((e, i) => {
+    if (e.p.decor) return;
+    const a = e.p.box!;
+    for (let x = Math.floor(a.x0); x < Math.ceil(a.x1); x++)
+      for (let z = Math.floor(a.z0); z < Math.ceil(a.z1); z++)
+        for (let y = Math.floor(a.y0); y < Math.ceil(a.y1); y++) {
+          const k = `${x},${y},${z}`;
+          const list = cells.get(k);
+          if (!list) { cells.set(k, [i]); continue; }
+          for (const j of list) {
+            const pair = j * 100000 + i;
+            if (seen.has(pair)) continue;
+            seen.add(pair);
+            const b = boxed[j].p.box!;
+            if (overlap(a.x0, a.x1, b.x0, b.x1) && overlap(a.y0, a.y1, b.y0, b.y1) && overlap(a.z0, a.z1, b.z0, b.z1))
+              problems.push({ step: e.s + 1, part: e.p.part, message: `traverse ${boxed[j].p.part} (étape ${boxed[j].s + 1})` });
+          }
+          list.push(i);
+        }
+  });
   // collisions des pièces qui débordent de la grille (feuillages, fleurs, roues, volant) :
   // on prend leur vraie forme 3D (boîte englobante LDraw orientée par la matrice)
   const real = all.filter((e) => (e.p.decor || !e.p.box) && e.p.part !== '60601');
@@ -165,27 +182,29 @@ export function validate(steps: Step[]): Problem[] {
         problems.push({ step: r.s + 1, part: r.p.part, message: `déborde dans ${o.p.part} (étape ${o.s + 1})` });
     }
   }
-  // tenue + bloc unique
+  // tenue + bloc unique : chaque pièce est comparée aux pièces dont le dessus touche son dessous
   const parent = boxed.map((_, i) => i);
   const find = (k: number): number => (parent[k] === k ? k : (parent[k] = find(parent[k])));
-  for (let i = 0; i < boxed.length; i++) {
-    const a = boxed[i].p.box!;
-    let held = a.y0 === ground;
-    for (let j = 0; j < boxed.length; j++) {
-      if (i === j) continue;
-      const b = boxed[j].p.box!;
-      // emboîtement : tenons de la pièce du dessous dans le dessous de la pièce du dessus
-      const fits = (lower: Placement, upper: Placement) => {
-        if (lower.studs === null) return false;
-        const s = lower.studs ?? lower.box!, u = upper.under ?? upper.box!;
-        return overlap(s.x0, s.x1, u.x0, u.x1) && overlap(s.z0, s.z1, u.z0, u.z1);
-      };
-      const below = Math.abs(b.y1 - a.y0) < 1e-6 && fits(boxed[j].p, boxed[i].p);
-      const above = Math.abs(a.y1 - b.y0) < 1e-6 && fits(boxed[i].p, boxed[j].p);
-      if (below || above) { held = true; parent[find(i)] = find(j); }
+  // emboîtement : tenons de la pièce du dessous dans le dessous de la pièce du dessus
+  const fits = (lower: Placement, upper: Placement) => {
+    if (lower.studs === null) return false;
+    const st = lower.studs ?? lower.box!, u = upper.under ?? upper.box!;
+    return overlap(st.x0, st.x1, u.x0, u.x1) && overlap(st.z0, st.z1, u.z0, u.z1);
+  };
+  const byTop = new Map<number, number[]>();
+  boxed.forEach((e, i) => {
+    const k = Math.round(e.p.box!.y1 * 1000);
+    (byTop.get(k) ?? byTop.set(k, []).get(k)!).push(i);
+  });
+  const held = boxed.map((e) => e.p.box!.y0 === ground);
+  boxed.forEach((e, i) => {
+    for (const j of byTop.get(Math.round(e.p.box!.y0 * 1000)) ?? []) {
+      if (j === i || !fits(boxed[j].p, e.p)) continue;
+      held[i] = held[j] = true;
+      parent[find(i)] = find(j);
     }
-    if (!held) problems.push({ step: boxed[i].s + 1, part: boxed[i].p.part, message: 'ne repose sur rien' });
-  }
+  });
+  boxed.forEach((e, i) => { if (!held[i]) problems.push({ step: e.s + 1, part: e.p.part, message: 'ne repose sur rien' }); });
   const roots = new Set(boxed.map((_, i) => find(i)));
   if (roots.size > 1) problems.push({ step: 0, part: '', message: `${roots.size} blocs séparés` });
   return problems;
@@ -201,6 +220,13 @@ export function slotOptions(m: ModelDef): Record<string, number[]> {
   let r = optionCache.get(m.id);
   if (r) return r;
   r = {};
+  // modèles générés : le générateur ne prend que des pièces qui existent dans la couleur choisie
+  // (vérifié couleur par couleur par tools/validate.ts), inutile de tout regénérer dans le téléphone
+  if (m.generated) {
+    for (const s of m.slots) r[s.key] = s.options;
+    optionCache.set(m.id, r);
+    return r;
+  }
   const base = Object.fromEntries(m.slots.map((s) => [s.key, s.default]));
   for (const s of m.slots)
     r[s.key] = s.options.filter((c) => m.build({ ...base, [s.key]: c }).every((st) => st.add.every((p) => exists(p.part, p.color))));

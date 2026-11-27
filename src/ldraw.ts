@@ -51,6 +51,12 @@ export function partGroup(id: string, color: number): Promise<THREE.Group> {
   return g;
 }
 
+/** Au-delà de ce nombre de pièces, on n'affiche pas les traits de contour (illisibles et coûteux). */
+export const BIG_MODEL = 600;
+export function hideLines(o: THREE.Object3D): void {
+  o.traverse((c) => { if ((c as THREE.LineSegments).isLineSegments) c.visible = false; });
+}
+
 const tmp = new THREE.Matrix4();
 /** Copie de la pièce placée selon sa matrice LDraw. */
 export async function placeObject(p: Placement): Promise<THREE.Object3D> {
@@ -119,5 +125,6 @@ export function partThumb(id: string, color: number, size = 160): Promise<string
 /** Image d'un modèle complet (vignette du catalogue). */
 export async function modelImage(placements: Placement[], w = 480, h = 360): Promise<string> {
   const objs = await Promise.all(placements.map((p) => placeObject(p)));
+  if (placements.length > BIG_MODEL) objs.forEach(hideLines);
   return renderImage(objs, w, h);
 }

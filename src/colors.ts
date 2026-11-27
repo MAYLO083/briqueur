@@ -36,6 +36,7 @@ const LIST: BrickColor[] = [
   { code: 70, name: 'Brun', hex: '5F3109' },
   { code: 308, name: 'Brun foncé', hex: '352100' },
   { code: 47, name: 'Transparent', hex: 'FCFCFC', trans: true },
+  { code: 40, name: 'Fumé transparent', hex: '635F52', trans: true },
   { code: 43, name: 'Bleu transparent', hex: 'AEE9EF', trans: true },
   { code: 36, name: 'Rouge transparent', hex: 'C91A09', trans: true },
   { code: 46, name: 'Jaune transparent', hex: 'F5CD2F', trans: true },

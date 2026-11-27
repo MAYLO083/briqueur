@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { placeObject } from './ldraw.ts';
+import { BIG_MODEL, hideLines, partGroup, placeObject } from './ldraw.ts';
 import type { Placement, Step } from './model.ts';
 
 // Vue 3D d'une notice : toutes les pièces jusqu'à l'étape en cours ;
@@ -19,6 +19,8 @@ export class StepViewer {
   private anim: Array<{ o: THREE.Object3D; y: number; t0: number; delay: number }> = [];
   private disposed = false;
   private token = 0;
+  /** grands modèles : pièces des étapes terminées dessinées en lots (une copie GPU par référence et couleur) */
+  private batches: Array<{ mesh: THREE.InstancedMesh; steps: number[] }> = [];
 
   constructor(private el: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -63,8 +65,43 @@ export class StepViewer {
     const objs = await Promise.all(steps.map((s) => Promise.all(s.add.map((p: Placement) => placeObject(p)))));
     if (token !== this.token) return;
     this.objects = objs;
+    this.batches = [];
+    if (objs.flat().length > BIG_MODEL) {
+      objs.flat().forEach(hideLines);
+      await this.buildBatches(steps);
+      if (token !== this.token) return;
+    }
     for (const list of objs) for (const o of list) { o.visible = false; this.holder.add(o); }
     this.frame(true);
+  }
+
+  /** Regroupe les pièces identiques (même référence, même couleur) en un seul objet instancié. */
+  private async buildBatches(steps: Step[]) {
+    const groups = new Map<string, Array<{ p: Placement; s: number }>>();
+    steps.forEach((st, s) => st.add.forEach((p) => {
+      const k = `${p.part}|${p.color}`;
+      (groups.get(k) ?? groups.set(k, []).get(k)!).push({ p, s });
+    }));
+    const pm = new THREE.Matrix4(), im = new THREE.Matrix4();
+    for (const [key, list] of groups) {
+      const [id, color] = key.split('|');
+      const tpl = await partGroup(id, Number(color));
+      tpl.updateMatrixWorld(true);
+      tpl.traverse((c) => {
+        const mesh = c as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const inst = new THREE.InstancedMesh(mesh.geometry, mesh.material, list.length);
+        list.forEach(({ p }, i) => {
+          const m = p.m;
+          pm.set(m[0], m[1], m[2], m[9], m[3], m[4], m[5], m[10], m[6], m[7], m[8], m[11], 0, 0, 0, 1);
+          inst.setMatrixAt(i, im.multiplyMatrices(pm, mesh.matrixWorld));
+        });
+        inst.count = 0;
+        inst.frustumCulled = false;
+        this.holder.add(inst);
+        this.batches.push({ mesh: inst, steps: list.map((e) => e.s) }); // déjà dans l'ordre des étapes
+      });
+    }
   }
 
   private fly: { p0: THREE.Vector3; p1: THREE.Vector3; c0: THREE.Vector3; c1: THREE.Vector3; t0: number } | null = null;
@@ -103,6 +140,16 @@ export class StepViewer {
   }
 
   private applyVisibility() {
+    if (this.batches.length) {
+      // étapes terminées : en lots ; étape en cours : pièces séparées (pour l'animation)
+      this.objects.forEach((list, s) => list.forEach((o) => { o.visible = s === this.shown; }));
+      for (const b of this.batches) {
+        let n = 0;
+        while (n < b.steps.length && b.steps[n] < this.shown) n++;
+        b.mesh.count = n;
+      }
+      return;
+    }
     this.objects.forEach((list, s) => list.forEach((o) => { o.visible = s <= this.shown; }));
   }
 

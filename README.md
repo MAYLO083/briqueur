@@ -18,11 +18,13 @@ npm run dev
 | Dossier / fichier | Rôle |
 |---|---|
 | `src/models/*.ts` | Les modèles, conçus pièce par pièce et découpés en étapes. |
+| `src/models/voxel.ts` | Générateur des grands modèles : une forme décrite case par case est découpée en vraies briques et plaques (pièces existant dans la couleur, joints croisés d'une couche à l'autre, aucun îlot détaché). |
+| `src/models/big.ts` | Grands modèles et modèles moyens générés : casque de moto géant sur son support, grand cœur 3D, citrouille, pomme. |
 | `src/model.ts` | Pose des pièces sur la grille (tenons / plaques), vérification automatique, inventaire. |
 | `src/parts.ts` | Catalogue des pièces (nom, empreinte, hauteur, origine LDraw). |
 | `src/colors.ts` | Couleurs officielles (codes LDraw / Rebrickable) et mots de couleur de la recherche. |
 | `src/ldraw.ts` | Chargement des pièces 3D réelles, vignettes des pièces et des modèles. |
-| `src/viewer.ts` | Vue 3D de la notice : pièces qui se posent, caméra qui suit la construction. |
+| `src/viewer.ts` | Vue 3D de la notice : pièces qui se posent, caméra qui suit la construction. Pour les grands modèles, les pièces déjà posées sont dessinées en lots (une copie par référence et couleur) pour rester fluide sur téléphone. |
 | `src/main.ts` | Accueil + recherche, fiche du modèle, notice. |
 | `public/ldraw/` | Pièces 3D empaquetées (bibliothèque LDraw). |
 | `tools/ldraw.mjs` | Outil : mesurer et empaqueter des pièces depuis la bibliothèque LDraw complète ; `bounds` régénère `src/data/bounds.ts` (vraie forme de chaque pièce). |
