@@ -9,12 +9,14 @@ import { makeGrid, pack, type RGBGrid } from './voxel';
 // Import d'un modèle 3D (scan Polycam/Scaniverse, fichier Sketchfab, etc.)
 // et conversion en voxels colorés.
 
+export function parseGltf(data: ArrayBuffer | string): Promise<THREE.Object3D> {
+  return new Promise((res, rej) => new GLTFLoader().parse(data, '', (g) => res(g.scene), rej));
+}
+
 export async function loadModelFile(file: File): Promise<THREE.Object3D> {
   const ext = file.name.split('.').pop()!.toLowerCase();
-  if (ext === 'glb' || ext === 'gltf') {
-    const data = ext === 'glb' ? await file.arrayBuffer() : await file.text();
-    return new Promise((res, rej) => new GLTFLoader().parse(data, '', (g) => res(g.scene), rej));
-  }
+  if (ext === 'glb') return parseGltf(await file.arrayBuffer());
+  if (ext === 'gltf') return parseGltf(await file.text());
   if (ext === 'obj') return new OBJLoader().parse(await file.text());
   if (ext === 'stl' || ext === 'ply') {
     const buf = await file.arrayBuffer();

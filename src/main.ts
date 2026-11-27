@@ -1,7 +1,9 @@
 import type * as THREE from 'three';
 import { buildBricks, partsList, UNIT_HEIGHT, type BuildResult, type Unit } from './bricks';
 import { demoHelmet } from './demo';
-import { loadModelFile, voxelizeObject } from './meshVoxel';
+import { photoTo3D, PROVIDERS } from './ai3d';
+import { loadCutout, projectPhotoColors, type Cutout } from './photoColor';
+import { loadModelFile, parseGltf, voxelizeObject } from './meshVoxel';
 import { allowedColors, PALETTE } from './palette';
 import { drawPlan } from './plan';
 import { Viewer } from './render';
@@ -11,7 +13,24 @@ import { crop, hollow, quantize, smoothColors, solidify, type PalGrid, type RGBG
 type Source =
   | { kind: 'demo' }
   | { kind: 'photos'; views: PhotoView[] }
-  | { kind: 'model'; obj: THREE.Object3D; name: string };
+  | { kind: 'model'; obj: THREE.Object3D; name: string; cutout?: Cutout };
+
+/** Le modèle a-t-il ses propres couleurs (texture, couleurs de sommets ou matériaux variés) ? */
+function hasOwnColors(obj: THREE.Object3D): boolean {
+  let found = false;
+  const colors = new Set<string>();
+  obj.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    if (m.geometry.attributes.color) found = true;
+    for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
+      const sm = mat as THREE.MeshStandardMaterial;
+      if (sm.map) found = true;
+      if (sm.color) colors.add(sm.color.getHexString());
+    }
+  });
+  return found || colors.size > 1;
+}
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const viewer = new Viewer($('viewer'));
@@ -27,6 +46,7 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
 const setSource = (s: Source | null, label?: string) => {
   source = s;
   $<HTMLButtonElement>('generate').disabled = !s;
+  $('orient').classList.toggle('hidden', s?.kind !== 'model');
   if (label) status(label);
 };
 
@@ -40,7 +60,66 @@ document.querySelectorAll<HTMLButtonElement>('.tabs .tab').forEach((t) =>
 
 $('loadDemo').addEventListener('click', () => { setSource({ kind: 'demo' }, 'Casque de démo prêt.'); generate(); });
 
-// --- photos
+// --- 1 photo + IA
+let aiPhoto: File | null = null;
+const providerSel = $<HTMLSelectElement>('aiProvider');
+providerSel.innerHTML = `<option value="auto">Automatique (la meilleure disponible)</option>` +
+  PROVIDERS.map((p) => `<option value="${p.id}">${p.name}</option>`).join('');
+const updateAiNote = () => {
+  const p = PROVIDERS.find((x) => x.id === providerSel.value);
+  $('aiNote').textContent = p ? p.note : "Essaie TRELLIS 2, puis Hunyuan3D 2, puis Stable Fast 3D si l'une est saturée.";
+};
+providerSel.addEventListener('change', updateAiNote);
+updateAiNote();
+const tokenInput = $<HTMLInputElement>('hfToken');
+try { tokenInput.value = localStorage.getItem('briqueur.hfToken') ?? ''; } catch { /* stockage indisponible */ }
+tokenInput.addEventListener('change', () => {
+  try { localStorage.setItem('briqueur.hfToken', tokenInput.value.trim()); } catch { /* stockage indisponible */ }
+});
+const onAiPhoto = (e: Event) => {
+  const input = e.target as HTMLInputElement;
+  const f = input.files?.[0];
+  input.value = '';
+  if (!f) return;
+  aiPhoto = f;
+  const img = $<HTMLImageElement>('aiPreview');
+  if (img.src) URL.revokeObjectURL(img.src);
+  img.src = URL.createObjectURL(f);
+  img.classList.remove('hidden');
+  $<HTMLButtonElement>('aiRun').disabled = false;
+  status('Photo prête. Clique sur « Créer le modèle 3D avec l\'IA ».');
+};
+$('aiCamera').addEventListener('change', onAiPhoto);
+$('aiLibrary').addEventListener('change', onAiPhoto);
+$('aiRun').addEventListener('click', async () => {
+  if (!aiPhoto) return;
+  const btn = $<HTMLButtonElement>('aiRun');
+  btn.disabled = true;
+  $<HTMLButtonElement>('generate').disabled = true;
+  try {
+    const t0 = performance.now();
+    const { glb, provider, cutout } = await photoTo3D(aiPhoto, providerSel.value, tokenInput.value.trim(), (m) => status(m));
+    const obj = await parseGltf(glb);
+    let cut: Cutout | undefined;
+    if (!hasOwnColors(obj)) {
+      status('Application des couleurs de la photo…');
+      cut = (await loadCutout(cutout, aiPhoto)) ?? undefined;
+    }
+    $<HTMLSelectElement>('upAxis').value = 'y';
+    $<HTMLSelectElement>('rotation').value = '0';
+    setSource({ kind: 'model', obj, name: `IA (${provider.name})`, cutout: cut },
+      `Modèle 3D créé par ${provider.name} en ${Math.round((performance.now() - t0) / 1000)} s.`);
+    await generate();
+  } catch (err) {
+    console.error(err);
+    status((err as Error).message, true);
+  } finally {
+    btn.disabled = !aiPhoto;
+    $<HTMLButtonElement>('generate').disabled = !source;
+  }
+});
+
+// --- photos 360°
 let photos: PhotoView[] = [];
 const refreshMasks = () => {
   const tol = Number($<HTMLInputElement>('tol').value);
@@ -53,25 +132,39 @@ const refreshMasks = () => {
     drawMaskPreview(v, cv);
     const cap = document.createElement('figcaption');
     cap.textContent = `${i + 1} · ${Math.round((360 * i) / photos.length)}°`;
-    fig.append(cv, cap);
+    const del = document.createElement('button');
+    del.className = 'del';
+    del.textContent = '×';
+    del.title = 'Retirer cette photo';
+    del.addEventListener('click', () => { photos.splice(i, 1); refreshMasks(); updatePhotoSource(); });
+    fig.append(cv, cap, del);
     box.append(fig);
   });
 };
-$<HTMLInputElement>('photoInput').addEventListener('change', async (e) => {
-  const files = [...((e.target as HTMLInputElement).files ?? [])].sort((a, b) =>
-    a.name.localeCompare(b.name, undefined, { numeric: true }),
-  );
+const updatePhotoSource = () => {
+  const n = photos.length;
+  $('photoCount').textContent = n === 0 ? 'Aucune photo' : n < 3 ? `${n} photo(s) — il en faut au moins 3` : `${n} photos${n < 8 ? ' (8 à 16 donnent un meilleur résultat)' : ''}`;
+  $('photoClear').classList.toggle('hidden', n === 0);
+  if (n >= 3) setSource({ kind: 'photos', views: photos }, `${n} photos prêtes. Vérifie que le contour orange suit bien l'objet.`);
+  else setSource(null, n ? 'Ajoute encore des photos (au moins 3).' : '');
+};
+const addPhotos = async (e: Event) => {
+  const input = e.target as HTMLInputElement;
+  const files = [...(input.files ?? [])].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  input.value = ''; // permet de rajouter la même photo / de relancer l'appareil photo
   if (!files.length) return;
   status(`Lecture de ${files.length} photo(s)…`);
   try {
-    photos = [];
     for (const f of files) photos.push(await loadPhoto(f));
     refreshMasks();
-    setSource({ kind: 'photos', views: photos }, `${photos.length} photos chargées. Vérifie que le contour orange suit bien l'objet.`);
+    updatePhotoSource();
   } catch (err) {
     status(`Impossible de lire les photos : ${(err as Error).message}`, true);
   }
-});
+};
+$('photoInput').addEventListener('change', addPhotos);
+$('photoCamera').addEventListener('change', addPhotos);
+$('photoClear').addEventListener('click', () => { photos = []; refreshMasks(); updatePhotoSource(); });
 let tolTimer = 0;
 $('tol').addEventListener('input', () => {
   clearTimeout(tolTimer);
@@ -118,7 +211,10 @@ async function generate() {
       g = res.grid;
       note = dirSel === 'auto' ? ` Sens de rotation détecté : sens ${res.direction === 1 ? 1 : 2}.` : '';
     }
-    else { g = voxelizeObject(source.obj, { studs, unitH, upAxis: $<HTMLSelectElement>('upAxis').value as 'y' | 'z', rotation: Number($<HTMLSelectElement>('rotation').value) }); solidify(g); }
+    else { g = voxelizeObject(source.obj, { studs, unitH, upAxis: $<HTMLSelectElement>('upAxis').value as 'y' | 'z', rotation: Number($<HTMLSelectElement>('rotation').value) });
+      solidify(g);
+      if (source.cutout) g = projectPhotoColors(g, unitH, source.cutout);
+    }
     if (thickness > 0) hollow(g, thickness);
     g = crop(g);
     status('Choix des couleurs et des pièces…');
@@ -234,8 +330,22 @@ $('exportCsv').addEventListener('click', () => {
     photos = [];
     for (const f of files) photos.push(await loadPhoto(f));
     refreshMasks();
-    setSource({ kind: 'photos', views: photos });
+    updatePhotoSource();
     await generate();
+  },
+  async useShapeWithPhoto(model: File, photo: File) {
+    const obj = await loadModelFile(model);
+    const cut = (await loadCutout(null, photo)) ?? undefined;
+    setSource({ kind: 'model', obj, name: model.name, cutout: cut });
+    await generate();
+    return { hasCutout: !!cut, ownColors: hasOwnColors(obj) };
+  },
+  setAiPhoto(f: File) {
+    const dt = new DataTransfer();
+    dt.items.add(f);
+    const input = $<HTMLInputElement>('aiLibrary');
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change'));
   },
   demo: () => { setSource({ kind: 'demo' }); return generate(); },
 };
