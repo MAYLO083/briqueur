@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Briqueur — transforme tes objets en briques</title>
+  <meta name="theme-color" content="#e3000b" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="./icon-192.png" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Briqueur" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo"></span><b>Briqueur</b><span class="tag">transforme tes objets en briques</span></div>
+  </header>
+
+  <main class="app">
+    <aside class="side">
+      <section class="card">
+        <h2>1. Ton objet</h2>
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-tab="demo">Démo</button>
+          <button class="tab" data-tab="photos">Photos</button>
+          <button class="tab" data-tab="model">Modèle 3D</button>
+        </div>
+
+        <div class="pane" data-pane="demo">
+          <p class="muted">Un casque de moto intégral pour essayer l'application tout de suite.</p>
+          <button id="loadDemo" class="btn">Utiliser le casque de démo</button>
+        </div>
+
+        <div class="pane hidden" data-pane="photos">
+          <details class="help">
+            <summary>Comment prendre les photos</summary>
+            <ol>
+              <li>Pose l'objet sur un <b>fond uni</b> qui contraste avec lui (drap, mur, grand carton).</li>
+              <li>Fais <b>8 à 16 photos</b> en tournant autour, à <b>angles réguliers</b> (tous les 45° pour 8 photos). Le plus simple : l'objet sur un tabouret tournant, le téléphone fixe.</li>
+              <li>Tiens l'appareil à <b>hauteur du milieu de l'objet</b>, toujours à la même distance. Recule et zoome un peu : moins de déformation.</li>
+              <li>L'objet doit être <b>entier, avec de la marge</b> autour.</li>
+              <li><b>Lumière uniforme</b> (près d'une fenêtre par temps couvert, ou deux lampes de part et d'autre) : une face toujours dans l'ombre sortira dans une couleur plus foncée.</li>
+              <li>Les photos sont prises dans l'ordre de leur nom de fichier : la 1re doit montrer <b>l'avant</b>.</li>
+            </ol>
+          </details>
+          <label class="file">
+            <input id="photoInput" type="file" accept="image/*" multiple />
+            <span>Choisir les photos…</span>
+          </label>
+          <div class="row">
+            <label for="tol">Détection du fond</label>
+            <input id="tol" type="range" min="4" max="60" value="18" />
+          </div>
+          <div class="row">
+            <label for="bright">Luminosité des couleurs</label>
+            <input id="bright" type="range" min="0.6" max="1.6" step="0.05" value="1" />
+          </div>
+          <div class="row">
+            <label for="direction">Sens de rotation autour de l'objet</label>
+            <select id="direction"><option value="auto">Détection automatique</option><option value="1">Sens 1</option><option value="-1">Sens 2</option></select>
+          </div>
+          <div id="thumbs" class="thumbs"></div>
+        </div>
+
+        <div class="pane hidden" data-pane="model">
+          <p class="muted">Fichier 3D : .glb, .gltf, .obj, .stl, .ply. Par exemple un scan fait avec une appli gratuite comme Polycam ou Scaniverse.</p>
+          <label class="file">
+            <input id="modelInput" type="file" accept=".glb,.gltf,.obj,.stl,.ply" />
+            <span>Choisir un fichier 3D…</span>
+          </label>
+          <div class="row">
+            <label for="upAxis">Axe vertical</label>
+            <select id="upAxis"><option value="y">Y (glTF, OBJ)</option><option value="z">Z (STL, impression 3D)</option></select>
+          </div>
+          <div class="row">
+            <label for="rotation">Tourner</label>
+            <select id="rotation"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select>
+          </div>
+          <p id="modelName" class="muted"></p>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>2. Réglages</h2>
+        <div class="row">
+          <label for="studs">Largeur <output id="studsOut">24</output> tenons</label>
+          <input id="studs" type="range" min="8" max="64" value="24" />
+        </div>
+        <div class="row">
+          <label for="unit">Pièces</label>
+          <select id="unit"><option value="brick">Briques (plus simple)</option><option value="plate">Plaques (plus détaillé)</option></select>
+        </div>
+        <div class="row">
+          <label for="fill">Intérieur</label>
+          <select id="fill"><option value="1">Creux, paroi de 1</option><option value="2" selected>Creux, paroi de 2</option><option value="0">Plein</option></select>
+        </div>
+        <div class="row">
+          <label for="colors">Couleurs</label>
+          <select id="colors"><option value="common">Courantes (15)</option><option value="all">Toutes (44)</option></select>
+        </div>
+        <label class="check"><input id="smooth" type="checkbox" checked /> Nettoyer les couleurs isolées</label>
+        <button id="generate" class="btn primary" disabled>Construire en briques</button>
+        <p id="status" class="status"></p>
+      </section>
+
+      <section id="statsCard" class="card hidden">
+        <h2>3. Résultat</h2>
+        <div id="stats" class="stats"></div>
+        <button id="exportCsv" class="btn">Exporter la liste (CSV Rebrickable)</button>
+      </section>
+    </aside>
+
+    <section class="stage">
+      <div id="viewer" class="viewer">
+        <div id="empty" class="empty">Choisis un objet puis clique sur <b>Construire en briques</b>.</div>
+      </div>
+      <div id="steps" class="steps hidden">
+        <div class="stepbar">
+          <div class="seg">
+            <button id="modeAll" class="tab active">Modèle complet</button>
+            <button id="modeSteps" class="tab">Notice</button>
+          </div>
+          <div id="layerCtl" class="layerctl hidden">
+            <button id="prev" class="btn small">◀</button>
+            <input id="layer" type="range" min="1" max="1" value="1" />
+            <button id="next" class="btn small">▶</button>
+            <span id="layerLabel"></span>
+          </div>
+        </div>
+        <div id="stepBody" class="stepbody hidden">
+          <div class="planWrap"><canvas id="plan"></canvas><div class="front">▼ avant</div></div>
+          <div id="layerParts" class="parts"></div>
+        </div>
+        <div id="allBody" class="stepbody">
+          <div id="allParts" class="parts wide"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    Briqueur n'est pas affilié au groupe LEGO. LEGO® est une marque du groupe LEGO, qui ne parraine ni n'approuve ce site.
+    Références de pièces et de couleurs : <a href="https://rebrickable.com" target="_blank" rel="noopener">Rebrickable</a>.
+  </footer>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>
