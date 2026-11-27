@@ -1,376 +1,328 @@
-import type * as THREE from 'three';
-import { buildBricks, partsList, UNIT_HEIGHT, type BuildResult, type Unit } from './bricks';
-import { demoHelmet } from './demo';
-import { photoTo3D, PROVIDERS } from './ai3d';
-import { loadCutout, projectPhotoColors, type Cutout } from './photoColor';
-import { analyzePhoto, buildVolume, type Analysis } from './onDevice';
-import { loadModelFile, parseGltf, voxelizeObject } from './meshVoxel';
-import { allowedColors, PALETTE } from './palette';
-import { drawPlan } from './plan';
-import { Viewer } from './render';
-import { carve, computeMask, drawMaskPreview, loadPhoto, type PhotoView } from './silhouette';
-import { crop, hollow, quantize, smoothColors, solidify, type PalGrid, type RGBGrid } from './voxel';
+import { COLOR_WORDS, colorHex, colorName } from './colors.ts';
+import { modelImage, partThumb, preload } from './ldraw.ts';
+import { inventory, type ModelDef, type Placement, type Step } from './model.ts';
+import { MODELS } from './models/index.ts';
+import { part } from './parts.ts';
+import { StepViewer } from './viewer.ts';
 
-type Source =
-  | { kind: 'demo' }
-  | { kind: 'photos'; views: PhotoView[] }
-  | { kind: 'model'; obj: THREE.Object3D; name: string; cutout?: Cutout }
-  | { kind: 'single'; analysis: Analysis };
+// Briqueur : on tape un objet, on obtient un modèle en briques, sa liste de pièces
+// et une notice de montage étape par étape, comme dans une boîte achetée en magasin.
 
-/** Le modèle a-t-il ses propres couleurs (texture, couleurs de sommets ou matériaux variés) ? */
-function hasOwnColors(obj: THREE.Object3D): boolean {
-  let found = false;
-  const colors = new Set<string>();
-  obj.traverse((o) => {
-    const m = o as THREE.Mesh;
-    if (!m.isMesh) return;
-    if (m.geometry.attributes.color) found = true;
-    for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
-      const sm = mat as THREE.MeshStandardMaterial;
-      if (sm.map) found = true;
-      if (sm.color) colors.add(sm.color.getHexString());
+const app = document.getElementById('app')!;
+let viewer: StepViewer | null = null;
+let keyHandler: ((e: KeyboardEvent) => void) | null = null;
+
+const TINT: Record<string, string> = { 'fleur-en-pot': '#FBE1EA', voiture: '#DCEAFB', maison: '#E2F2D8' };
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
+const plural = (n: number, w: string) => `${n} ${w}${n > 1 ? 's' : ''}`;
+
+// ---------------------------------------------------------------------------
+// Modèles, couleurs, calculs
+
+type Colors = Record<string, number>;
+const findModel = (id: string) => MODELS.find((m) => m.id === id);
+const defaults = (m: ModelDef): Colors => Object.fromEntries(m.slots.map((s) => [s.key, s.default]));
+function colorsFrom(m: ModelDef, params: URLSearchParams): Colors {
+  return Object.fromEntries(m.slots.map((s) => {
+    const v = Number(params.get(s.key));
+    return [s.key, params.has(s.key) && s.options.includes(v) ? v : s.default];
+  }));
+}
+const query = (c: Colors) => new URLSearchParams(Object.entries(c).map(([k, v]) => [k, String(v)])).toString();
+const stepCache = new Map<string, Step[]>();
+function stepsOf(m: ModelDef, c: Colors): Step[] {
+  const k = `${m.id}?${query(c)}`;
+  let s = stepCache.get(k);
+  if (!s) { s = m.build(c); stepCache.set(k, s); }
+  return s;
+}
+const allParts = (steps: Step[]) => steps.flatMap((s) => s.add);
+
+function sizeCm(steps: Step[]): string {
+  const b = allParts(steps).map((p) => p.box).filter((x): x is NonNullable<Placement['box']> => !!x);
+  const span = (a: number[], c: number[]) => Math.max(...c) - Math.min(...a);
+  const w = span(b.map((x) => x.x0), b.map((x) => x.x1)) * 0.8;
+  const d = span(b.map((x) => x.z0), b.map((x) => x.z1)) * 0.8;
+  const h = span(b.map((x) => x.y0), b.map((x) => x.y1)) * 0.32;
+  return `${Math.round(w)}×${Math.round(d)}×${Math.round(h)}`;
+}
+
+/** Trie l'inventaire comme dans une notice : par couleur puis par taille de pièce. */
+function sortedInventory(placements: Placement[]) {
+  return inventory(placements).sort((a, b) => a.color - b.color || part(b.part).w * part(b.part).d - part(a.part).w * part(a.part).d);
+}
+
+// ---------------------------------------------------------------------------
+// Recherche par texte
+
+interface SearchResult { model?: ModelDef; colors?: Colors; text: string }
+function search(q: string): SearchResult {
+  const n = norm(q);
+  const words = n.split(/[^a-z0-9]+/).filter(Boolean);
+  let best: ModelDef | undefined, score = 0;
+  for (const m of MODELS) {
+    let s = 0;
+    for (const w of words)
+      for (const k of m.keywords) {
+        if (w === k) s += 3;
+        else if (w.length >= 4 && (k.startsWith(w) || w.startsWith(k))) s += 2;
+      }
+    if (s > score) { score = s; best = m; }
+  }
+  if (!best) return { text: q };
+  const colors = defaults(best);
+  for (const [re, code] of COLOR_WORDS)
+    if (re.test(n)) {
+      const slot = best.slots.find((s) => s.options.includes(code));
+      if (slot) colors[slot.key] = code;
+      break;
     }
+  return { model: best, colors, text: q };
+}
+
+// ---------------------------------------------------------------------------
+// Routage : #/  ·  #/m/<id>?couleurs  ·  #/notice/<id>?couleurs&etape=n
+
+function route() {
+  viewer?.dispose();
+  viewer = null;
+  if (keyHandler) document.removeEventListener('keydown', keyHandler);
+  keyHandler = null;
+  document.body.style.overflow = '';
+  const h = location.hash.replace(/^#/, '') || '/';
+  const [path, qs] = h.split('?');
+  const params = new URLSearchParams(qs ?? '');
+  const parts = path.split('/').filter(Boolean);
+  const m = parts[1] ? findModel(parts[1]) : undefined;
+  if (parts[0] === 'm' && m) modelPage(m, colorsFrom(m, params));
+  else if (parts[0] === 'notice' && m) bookPage(m, colorsFrom(m, params), Number(params.get('etape')) || 1);
+  else homePage(params.get('q') ?? '');
+  window.scrollTo(0, 0);
+}
+window.addEventListener('hashchange', route);
+
+const topBar = (back?: string) => `
+  <header class="top">
+    ${back ? `<a class="iconbtn" href="${back}" aria-label="Retour">←</a>` : ''}
+    <a class="brand" href="#/"><span class="brick" aria-hidden="true"></span>Briqueur</a>
+    <span style="width:44px"></span>
+  </header>`;
+
+const legal = `<p class="legal">Briqueur n'est pas affilié au groupe LEGO. LEGO® est une marque du groupe LEGO, qui ne parraine ni n'approuve ce site.
+  Modèles 3D des pièces : bibliothèque <a href="https://www.ldraw.org" target="_blank" rel="noopener">LDraw</a> (CC BY 4.0). Références : <a href="https://rebrickable.com" target="_blank" rel="noopener">Rebrickable</a>.</p>`;
+
+// ---------------------------------------------------------------------------
+// Accueil
+
+const modelPics = new Map<string, Promise<string>>();
+function modelPic(m: ModelDef, c = defaults(m)): Promise<string> {
+  const k = `${m.id}?${query(c)}`;
+  let p = modelPics.get(k);
+  if (!p) { p = modelImage(allParts(stepsOf(m, c)), 520, 390); modelPics.set(k, p); }
+  return p;
+}
+
+function homePage(q: string) {
+  app.innerHTML = `
+    ${topBar()}
+    <main class="wrap">
+      <section class="hero">
+        <h1>Qu'est-ce qu'on <em>construit</em> aujourd'hui&nbsp;?</h1>
+        <form class="search" id="search" role="search">
+          <input id="q" name="q" type="search" autocomplete="off" placeholder="Une fleur, une voiture rouge…" aria-label="Objet à construire" value="${esc(q)}" />
+          <button class="btn" type="submit">Créer</button>
+        </form>
+        <div class="chips">${['une fleur', 'une voiture bleue', 'une maison', 'une fleur jaune', 'une voiture verte'].map((s) => `<button class="chip" type="button">${s}</button>`).join('')}</div>
+        <p id="msg" class="notice-msg hidden"></p>
+      </section>
+      <h2 class="section-title">Catalogue <small>${plural(MODELS.length, 'modèle')}</small></h2>
+      <div class="grid">${MODELS.map((m) => {
+        const st = stepsOf(m, defaults(m));
+        return `<a class="card" href="#/m/${m.id}" style="--tint:${TINT[m.id] ?? '#DCEAFB'}">
+          <div class="pic" data-pic="${m.id}"><div class="skeleton"></div></div>
+          <div class="body"><h3>${esc(m.name)}</h3><div class="meta">${plural(allParts(st).length, 'pièce')} · ${plural(st.length, 'étape')}</div></div>
+        </a>`;
+      }).join('')}</div>
+      ${legal}
+    </main>`;
+  for (const m of MODELS)
+    modelPic(m).then((src) => {
+      const box = app.querySelector(`[data-pic="${m.id}"]`);
+      if (box) box.innerHTML = `<img src="${src}" alt="${esc(m.name)} en briques" />`;
+    }).catch(console.error);
+  const go = (text: string) => {
+    const r = search(text);
+    if (r.model) { location.hash = `#/m/${r.model.id}?${query(r.colors!)}`; return; }
+    const msg = app.querySelector<HTMLElement>('#msg')!;
+    msg.textContent = text.trim()
+      ? `Pas encore de modèle pour « ${text.trim()} ». Le catalogue s'agrandit ; en attendant, choisis un modèle ci-dessous.`
+      : 'Écris le nom d\'un objet : une fleur, une voiture, une maison…';
+    msg.classList.remove('hidden');
+  };
+  app.querySelector('#search')!.addEventListener('submit', (e) => { e.preventDefault(); go(app.querySelector<HTMLInputElement>('#q')!.value); });
+  app.querySelectorAll<HTMLButtonElement>('.chip').forEach((b) => b.addEventListener('click', () => go(b.textContent!)));
+  if (q) go(q);
+}
+
+// ---------------------------------------------------------------------------
+// Fiche du modèle
+
+function inventoryHtml(placements: Placement[]): string {
+  return sortedInventory(placements).map((e) => `
+    <div class="piece">
+      <span class="qty">${e.qty}×</span>
+      <div class="ph" data-thumb="${e.part}|${e.color}"></div>
+      <div class="nm">${esc(part(e.part).name)}</div>
+      <div class="rf">${esc(colorName(e.color))} · réf. ${e.part.replace(/[a-z]$/, '')}</div>
+    </div>`).join('');
+}
+
+/** Remplace les cases vides par les images des pièces, au fur et à mesure. */
+function fillThumbs(root: ParentNode, size = 160) {
+  root.querySelectorAll<HTMLElement>('[data-thumb]').forEach((el) => {
+    const [id, c] = el.dataset.thumb!.split('|');
+    partThumb(id, Number(c), size).then((src) => {
+      const img = new Image();
+      img.src = src;
+      img.alt = '';
+      img.className = el.className;
+      el.replaceWith(img);
+    }).catch(console.error);
   });
-  return found || colors.size > 1;
 }
 
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const viewer = new Viewer($('viewer'));
-let source: Source | null = null;
-let result: (BuildResult & { unit: Unit; grid: PalGrid }) | null = null;
+function modelPage(m: ModelDef, colors: Colors) {
+  app.innerHTML = `
+    ${topBar('#/')}
+    <main class="wrap">
+      <section class="model">
+        <div class="stage3d" id="stage" style="--tint:${TINT[m.id] ?? '#DCEAFB'}">
+          <div class="loading" id="loading">Chargement des pièces…</div>
+          <span class="stage-hint">Fais tourner le modèle avec le doigt</span>
+        </div>
+        <div>
+          <h1>${esc(m.name)}</h1>
+          <p class="desc">${esc(m.description)}</p>
+          <div class="stats" id="stats"></div>
+          <div id="slots"></div>
+          <a class="btn big" id="start" href="#">Commencer la construction →</a>
+        </div>
+      </section>
+      <div class="inv-head"><h2>Les pièces</h2><span class="meta" id="invcount"></span></div>
+      <div class="inventory" id="inv"></div>
+      ${legal}
+    </main>`;
+  const stage = app.querySelector<HTMLElement>('#stage')!;
+  viewer = new StepViewer(stage);
+  const v = viewer;
 
-const status = (msg: string, error = false) => {
-  const el = $('status');
-  el.textContent = msg;
-  el.classList.toggle('error', error);
-};
-const tick = () => new Promise((r) => setTimeout(r, 30));
-const setSource = (s: Source | null, label?: string) => {
-  source = s;
-  $<HTMLButtonElement>('generate').disabled = !s;
-  $('orient').classList.toggle('hidden', s?.kind !== 'model');
-  if (label) status(label);
-};
+  const update = async () => {
+    const steps = stepsOf(m, colors);
+    const all = allParts(steps);
+    history.replaceState(null, '', `#/m/${m.id}?${query(colors)}`);
+    app.querySelector('#stats')!.innerHTML = `
+      <div class="stat"><b>${all.length}</b><span>pièces</span></div>
+      <div class="stat"><b>${steps.length}</b><span>étapes</span></div>
+      <div class="stat"><b>${sizeCm(steps)}</b><span>cm</span></div>`;
+    app.querySelector('#slots')!.innerHTML = m.slots.map((s) => `
+      <div class="slot">
+        <div class="slot-label">${esc(s.label)} <span>${esc(colorName(colors[s.key]))}</span></div>
+        <div class="swatches" role="group" aria-label="${esc(s.label)}">${s.options.map((c) => `
+          <button class="swatch" data-slot="${s.key}" data-color="${c}" aria-pressed="${c === colors[s.key]}" title="${esc(colorName(c))}" style="background:${colorHex(c)}"></button>`).join('')}
+        </div>
+      </div>`).join('');
+    app.querySelectorAll<HTMLButtonElement>('.swatch').forEach((b) => b.addEventListener('click', () => {
+      colors = { ...colors, [b.dataset.slot!]: Number(b.dataset.color) };
+      update();
+    }));
+    app.querySelector<HTMLAnchorElement>('#start')!.href = `#/notice/${m.id}?${query(colors)}&etape=1`;
+    app.querySelector('#invcount')!.textContent = `${plural(inventory(all).length, 'sorte')} · ${all.length} au total`;
+    const inv = app.querySelector<HTMLElement>('#inv')!;
+    inv.innerHTML = inventoryHtml(all);
+    fillThumbs(inv);
+    await v.setModel(steps);
+    v.showStep(Infinity, false);
+    app.querySelector('#loading')?.remove();
+  };
+  update().catch((e) => { console.error(e); app.querySelector('#loading')!.textContent = 'Impossible de charger les pièces.'; });
+}
 
-// --- onglets de source
-document.querySelectorAll<HTMLButtonElement>('.tabs .tab').forEach((t) =>
-  t.addEventListener('click', () => {
-    document.querySelectorAll('.tabs .tab').forEach((x) => x.classList.toggle('active', x === t));
-    document.querySelectorAll<HTMLElement>('.pane').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== t.dataset.tab));
-  }),
-);
+// ---------------------------------------------------------------------------
+// Notice de montage
 
-$('loadDemo').addEventListener('click', () => { setSource({ kind: 'demo' }, 'Casque de démo prêt.'); generate(); });
+function bookPage(m: ModelDef, colors: Colors, start: number) {
+  const steps = stepsOf(m, colors);
+  const total = steps.length;
+  const back = `#/m/${m.id}?${query(colors)}`;
+  app.innerHTML = `
+    <div class="book">
+      <div class="book-top">
+        <a class="iconbtn" href="${back}" aria-label="Fermer la notice">✕</a>
+        <div class="book-title">${esc(m.name)}</div>
+        <button class="iconbtn" id="recenter" aria-label="Recentrer la vue">⟲</button>
+      </div>
+      <div class="progress"><i id="bar"></i></div>
+      <div class="book-stage" id="stage">
+        <div class="loading" id="loading">Préparation de la notice…</div>
+        <div class="callout hidden" id="callout"></div>
+        <div class="done hidden" id="done">
+          <div class="bubble">
+            <h2>Bravo&nbsp;!</h2>
+            <p>Ton modèle « ${esc(m.name)} » est terminé.</p>
+            <a class="btn" href="${back}">Retour au modèle</a>
+          </div>
+        </div>
+      </div>
+      <div class="book-bottom">
+        <button class="navbtn" id="prev" aria-label="Étape précédente">←</button>
+        <div class="steptext" id="steptext"></div>
+        <button class="navbtn next" id="next" aria-label="Étape suivante">→</button>
+      </div>
+    </div>`;
+  document.body.style.overflow = 'hidden';
+  const stage = app.querySelector<HTMLElement>('#stage')!;
+  viewer = new StepViewer(stage);
+  const v = viewer;
+  let i = Math.min(Math.max(1, start), total + 1); // total + 1 = page « terminé »
 
-// --- 1 photo + IA
-let aiPhoto: File | null = null;
-const providerSel = $<HTMLSelectElement>('aiProvider');
-providerSel.innerHTML = `<option value="auto">Automatique (la meilleure disponible)</option>` +
-  PROVIDERS.map((p) => `<option value="${p.id}">${p.name}</option>`).join('');
-const updateAiNote = () => {
-  const p = PROVIDERS.find((x) => x.id === providerSel.value);
-  $('aiNote').textContent = p ? p.note : "Essaie TRELLIS 2, puis Hunyuan3D 2, puis Stable Fast 3D si l'une est saturée.";
-};
-providerSel.addEventListener('change', updateAiNote);
-updateAiNote();
-const tokenInput = $<HTMLInputElement>('hfToken');
-try { tokenInput.value = localStorage.getItem('briqueur.hfToken') ?? ''; } catch { /* stockage indisponible */ }
-tokenInput.addEventListener('change', () => {
-  try { localStorage.setItem('briqueur.hfToken', tokenInput.value.trim()); } catch { /* stockage indisponible */ }
-});
-const onAiPhoto = (e: Event) => {
-  const input = e.target as HTMLInputElement;
-  const f = input.files?.[0];
-  input.value = '';
-  if (!f) return;
-  aiPhoto = f;
-  const img = $<HTMLImageElement>('aiPreview');
-  if (img.src) URL.revokeObjectURL(img.src);
-  img.src = URL.createObjectURL(f);
-  img.classList.remove('hidden');
-  $<HTMLButtonElement>('aiRun').disabled = false;
-  status('Photo prête. Clique sur « Créer le modèle 3D avec l\'IA ».');
-};
-$('aiCamera').addEventListener('change', onAiPhoto);
-$('aiLibrary').addEventListener('change', onAiPhoto);
-const aiMode = $<HTMLSelectElement>('aiMode');
-const updateAiMode = () => {
-  const device = aiMode.value === 'device';
-  $('deviceOpts').classList.toggle('hidden', !device);
-  $('cloudOpts').classList.toggle('hidden', device);
-  $('aiPrivacy').textContent = device
-    ? "La photo ne quitte pas ton appareil. Conseil : l'objet entier, bien éclairé, photographié de face ou de trois quarts."
-    : "La photo est envoyée à Hugging Face uniquement pour le calcul. Conseil : l'objet entier, bien éclairé, sur un fond simple.";
-};
-aiMode.addEventListener('change', updateAiMode);
-updateAiMode();
-$('thick').addEventListener('change', () => { if (source?.kind === 'single') generate(); });
-
-$('aiRun').addEventListener('click', async () => {
-  if (!aiPhoto) return;
-  const btn = $<HTMLButtonElement>('aiRun');
-  btn.disabled = true;
-  $<HTMLButtonElement>('generate').disabled = true;
-  try {
-    const t0 = performance.now();
-    if (aiMode.value === 'device') {
-      const analysis = await analyzePhoto(aiPhoto, (m) => status(m));
-      setSource({ kind: 'single', analysis }, `Photo analysée sur ton appareil en ${Math.round((performance.now() - t0) / 1000)} s.`);
-      await generate();
-      return;
+  const show = (animate: boolean) => {
+    history.replaceState(null, '', `#/notice/${m.id}?${query(colors)}&etape=${i}`);
+    const finished = i > total;
+    app.querySelector<HTMLElement>('#bar')!.style.width = `${(Math.min(i, total) / total) * 100}%`;
+    app.querySelector<HTMLButtonElement>('#prev')!.disabled = i <= 1;
+    app.querySelector<HTMLButtonElement>('#next')!.disabled = finished;
+    app.querySelector('#steptext')!.innerHTML = finished ? '<b>Terminé</b>' : `<b>Étape ${i}</b>sur ${total}`;
+    app.querySelector('#done')!.classList.toggle('hidden', !finished);
+    const callout = app.querySelector<HTMLElement>('#callout')!;
+    callout.classList.toggle('hidden', finished);
+    if (!finished) {
+      callout.innerHTML = `<div class="stepno">${i}</div><div class="need">${sortedInventory(steps[i - 1].add).map((e) => `
+        <figure><div class="ph" data-thumb="${e.part}|${e.color}"></div><figcaption>${e.qty}×</figcaption></figure>`).join('')}</div>`;
+      fillThumbs(callout, 120);
     }
-    const { glb, provider, cutout } = await photoTo3D(aiPhoto, providerSel.value, tokenInput.value.trim(), (m) => status(m));
-    const obj = await parseGltf(glb);
-    let cut: Cutout | undefined;
-    if (!hasOwnColors(obj)) {
-      status('Application des couleurs de la photo…');
-      cut = (await loadCutout(cutout, aiPhoto)) ?? undefined;
-    }
-    $<HTMLSelectElement>('upAxis').value = 'y';
-    $<HTMLSelectElement>('rotation').value = '0';
-    setSource({ kind: 'model', obj, name: `IA (${provider.name})`, cutout: cut },
-      `Modèle 3D créé par ${provider.name} en ${Math.round((performance.now() - t0) / 1000)} s.`);
-    await generate();
-  } catch (err) {
-    console.error(err);
-    status((err as Error).message, true);
-  } finally {
-    btn.disabled = !aiPhoto;
-    $<HTMLButtonElement>('generate').disabled = !source;
-  }
-});
+    v.showStep(finished ? Infinity : i - 1, animate);
+  };
 
-// --- photos 360°
-let photos: PhotoView[] = [];
-const refreshMasks = () => {
-  const tol = Number($<HTMLInputElement>('tol').value);
-  const box = $('thumbs');
-  box.innerHTML = '';
-  photos.forEach((v, i) => {
-    computeMask(v, tol);
-    const fig = document.createElement('figure');
-    const cv = document.createElement('canvas');
-    drawMaskPreview(v, cv);
-    const cap = document.createElement('figcaption');
-    cap.textContent = `${i + 1} · ${Math.round((360 * i) / photos.length)}°`;
-    const del = document.createElement('button');
-    del.className = 'del';
-    del.textContent = '×';
-    del.title = 'Retirer cette photo';
-    del.addEventListener('click', () => { photos.splice(i, 1); refreshMasks(); updatePhotoSource(); });
-    fig.append(cv, cap, del);
-    box.append(fig);
-  });
-};
-const updatePhotoSource = () => {
-  const n = photos.length;
-  $('photoCount').textContent = n === 0 ? 'Aucune photo' : n < 3 ? `${n} photo(s) — il en faut au moins 3` : `${n} photos${n < 8 ? ' (8 à 16 donnent un meilleur résultat)' : ''}`;
-  $('photoClear').classList.toggle('hidden', n === 0);
-  if (n >= 3) setSource({ kind: 'photos', views: photos }, `${n} photos prêtes. Vérifie que le contour orange suit bien l'objet.`);
-  else setSource(null, n ? 'Ajoute encore des photos (au moins 3).' : '');
-};
-const addPhotos = async (e: Event) => {
-  const input = e.target as HTMLInputElement;
-  const files = [...(input.files ?? [])].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-  input.value = ''; // permet de rajouter la même photo / de relancer l'appareil photo
-  if (!files.length) return;
-  status(`Lecture de ${files.length} photo(s)…`);
-  try {
-    for (const f of files) photos.push(await loadPhoto(f));
-    refreshMasks();
-    updatePhotoSource();
-  } catch (err) {
-    status(`Impossible de lire les photos : ${(err as Error).message}`, true);
-  }
-};
-$('photoInput').addEventListener('change', addPhotos);
-$('photoCamera').addEventListener('change', addPhotos);
-$('photoClear').addEventListener('click', () => { photos = []; refreshMasks(); updatePhotoSource(); });
-let tolTimer = 0;
-$('tol').addEventListener('input', () => {
-  clearTimeout(tolTimer);
-  tolTimer = window.setTimeout(() => photos.length && refreshMasks(), 120);
-});
+  const go = (d: number) => { const n = Math.min(total + 1, Math.max(1, i + d)); if (n !== i) { i = n; show(d === 1); } };
+  app.querySelector('#prev')!.addEventListener('click', () => go(-1));
+  app.querySelector('#next')!.addEventListener('click', () => go(1));
+  app.querySelector('#recenter')!.addEventListener('click', () => v.resetView());
+  keyHandler = (e) => { if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); go(1); } if (e.key === 'ArrowLeft') go(-1); };
+  document.addEventListener('keydown', keyHandler);
+  // glisser horizontalement en bas de l'écran pour changer d'étape
+  let sx = 0;
+  const bottom = app.querySelector<HTMLElement>('.book-bottom')!;
+  bottom.addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; }, { passive: true });
+  bottom.addEventListener('touchend', (e) => { const dx = e.changedTouches[0].clientX - sx; if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1); });
 
-// --- modèle 3D
-$<HTMLInputElement>('modelInput').addEventListener('change', async (e) => {
-  const f = (e.target as HTMLInputElement).files?.[0];
-  if (!f) return;
-  status(`Lecture de ${f.name}…`);
-  try {
-    const obj = await loadModelFile(f);
-    $('modelName').textContent = f.name;
-    setSource({ kind: 'model', obj, name: f.name }, `${f.name} chargé.`);
-  } catch (err) {
-    status(`Impossible de lire le fichier : ${(err as Error).message}`, true);
-  }
-});
-
-// --- réglages
-$('studs').addEventListener('input', () => { $('studsOut').textContent = $<HTMLInputElement>('studs').value; });
-$('generate').addEventListener('click', () => generate());
-
-async function generate() {
-  if (!source) return;
-  const studs = Number($<HTMLInputElement>('studs').value);
-  const unit = $<HTMLSelectElement>('unit').value as Unit;
-  const thickness = Number($<HTMLSelectElement>('fill').value);
-  const colorMode = $<HTMLSelectElement>('colors').value as 'all' | 'common';
-  const unitH = UNIT_HEIGHT[unit];
-  const btn = $<HTMLButtonElement>('generate');
-  btn.disabled = true;
-  try {
-    status('Analyse de la forme…');
-    await tick();
-    const t0 = performance.now();
-    let g: RGBGrid;
-    let note = '';
-    if (source.kind === 'demo') g = demoHelmet(studs, unitH);
-    else if (source.kind === 'single') {
-      g = buildVolume(source.analysis, { studs, unitH, thickness: Number($<HTMLInputElement>('thick').value) });
-      g = projectPhotoColors(g, unitH, source.analysis.cutout, false);
-    }
-    else if (source.kind === 'photos') {
-      const dirSel = $<HTMLSelectElement>('direction').value;
-      const res = carve(source.views, { studs, unitH, direction: dirSel === 'auto' ? 'auto' : (Number(dirSel) as 1 | -1), brightness: Number($<HTMLInputElement>('bright').value) });
-      g = res.grid;
-      note = dirSel === 'auto' ? ` Sens de rotation détecté : sens ${res.direction === 1 ? 1 : 2}.` : '';
-    }
-    else { g = voxelizeObject(source.obj, { studs, unitH, upAxis: $<HTMLSelectElement>('upAxis').value as 'y' | 'z', rotation: Number($<HTMLSelectElement>('rotation').value) });
-      solidify(g);
-      if (source.cutout) g = projectPhotoColors(g, unitH, source.cutout);
-    }
-    if (thickness > 0) hollow(g, thickness);
-    g = crop(g);
-    status('Choix des couleurs et des pièces…');
-    await tick();
-    // Photos et scans : l'éclairage assombrit certaines faces, on tolère donc l'écart de luminosité.
-    const pg = quantize(g, allowedColors(colorMode), source.kind === 'demo' ? 1 : 0.35);
-    if ($<HTMLInputElement>('smooth').checked) smoothColors(pg);
-    const r = buildBricks(pg);
-    if (!r.bricks.length) throw new Error('Aucune pièce générée.');
-    result = { ...r, unit, grid: pg };
-    viewer.setBuild(r.layers, pg.nx, pg.nz, unitH);
-    $('empty').classList.add('hidden');
-    showResult();
-    // Sur téléphone, la vue 3D est sous les réglages : on y descend.
-    if (window.innerWidth < 860) $('viewer').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    status(`Terminé en ${((performance.now() - t0) / 1000).toFixed(1)} s.${note}`);
-  } catch (err) {
-    console.error(err);
-    status((err as Error).message, true);
-  } finally {
-    btn.disabled = !source;
-  }
+  preload(allParts(steps))
+    .then(() => v.setModel(steps))
+    .then(() => { app.querySelector('#loading')?.remove(); show(false); })
+    .catch((e) => { console.error(e); app.querySelector('#loading')!.textContent = 'Impossible de charger les pièces.'; });
 }
 
-function partsTable(lines: ReturnType<typeof partsList>) {
-  const rows = lines.map((l) => {
-    const c = PALETTE[l.color];
-    return `<tr><td><span class="sw" style="background:#${c.hex}"></span>${l.name}</td><td>${c.name}</td><td class="ref">${l.part} · coul. ${c.id}</td><td class="n">×${l.qty}</td></tr>`;
-  });
-  return `<table><thead><tr><th>Pièce</th><th>Couleur</th><th>Réf.</th><th class="n">Qté</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
-}
+route();
 
-function showResult() {
-  if (!result) return;
-  const { layers, bricks, unit, grid, loose, components } = result;
-  const h = unit === 'brick' ? 0.96 : 0.32;
-  const colors = new Set(bricks.map((b) => b.color)).size;
-  const solid = components === 1
-    ? '<span class="ok">✔ Toutes les pièces tiennent ensemble.</span>'
-    : `<span class="warn">⚠ ${loose} pièce(s) ne sont pas reliées au reste (${components} blocs séparés). Il faudra les coller ou les fixer autrement.</span>`;
-  $('stats').innerHTML = `
-    <div><b>${bricks.length}</b> pièces · <b>${colors}</b> couleurs · <b>${layers.length}</b> couches</div>
-    <div>Taille réelle : <b>${(grid.nx * 0.8).toFixed(1)} × ${(grid.nz * 0.8).toFixed(1)} × ${(layers.length * h).toFixed(1)} cm</b> (L × P × H)</div>
-    <div>${solid}</div>`;
-  $('statsCard').classList.remove('hidden');
-  $('steps').classList.remove('hidden');
-  $('allParts').innerHTML = `<h3 style="margin:0 0 6px;font-size:14px">Toutes les pièces</h3>${partsTable(partsList(unit, bricks))}`;
-  const slider = $<HTMLInputElement>('layer');
-  slider.max = String(layers.length);
-  slider.value = '1';
-  setMode(stepMode);
-}
-
-let stepMode = false;
-function setMode(steps: boolean) {
-  stepMode = steps;
-  $('modeAll').classList.toggle('active', !steps);
-  $('modeSteps').classList.toggle('active', steps);
-  $('layerCtl').classList.toggle('hidden', !steps);
-  $('stepBody').classList.toggle('hidden', !steps);
-  $('allBody').classList.toggle('hidden', steps);
-  if (steps) showLayer(); else viewer.showLayer(null);
-}
-
-function showLayer() {
-  if (!result) return;
-  const L = Number($<HTMLInputElement>('layer').value) - 1;
-  const layer = result.layers[L];
-  viewer.showLayer(L);
-  $('layerLabel').textContent = `Couche ${L + 1} / ${result.layers.length} · ${layer.length} pièce(s)`;
-  const maxW = Math.min(460, $('steps').clientWidth - 300);
-  drawPlan($<HTMLCanvasElement>('plan'), layer, L > 0 ? result.layers[L - 1] : null, result.grid.nx, result.grid.nz, Math.max(200, maxW));
-  $('layerParts').innerHTML = partsTable(partsList(result.unit, layer));
-}
-
-$('modeAll').addEventListener('click', () => setMode(false));
-$('modeSteps').addEventListener('click', () => setMode(true));
-$('layer').addEventListener('input', showLayer);
-const step = (d: number) => {
-  const s = $<HTMLInputElement>('layer');
-  s.value = String(Math.min(Number(s.max), Math.max(1, Number(s.value) + d)));
-  showLayer();
-};
-$('prev').addEventListener('click', () => step(-1));
-$('next').addEventListener('click', () => step(1));
-document.addEventListener('keydown', (e) => {
-  if (!stepMode || (e.target as HTMLElement).tagName === 'INPUT') return;
-  if (e.key === 'ArrowLeft') step(-1);
-  if (e.key === 'ArrowRight') step(1);
-});
-
-$('exportCsv').addEventListener('click', () => {
-  if (!result) return;
-  const lines = partsList(result.unit, result.bricks);
-  const csv = 'Part,Color,Quantity\n' + lines.map((l) => `${l.part},${PALETTE[l.color].id},${l.qty}`).join('\n') + '\n';
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
-  a.download = 'pieces-briqueur.csv';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  // Copie aussi dans le presse-papiers (utile quand le téléchargement est bloqué).
-  navigator.clipboard?.writeText(csv).then(
-    () => status('Liste téléchargée et copiée dans le presse-papiers (format Rebrickable).'),
-    () => status('Liste téléchargée (format Rebrickable).'),
-  );
-});
-
-// Accès pour les tests automatisés.
-(window as unknown as Record<string, unknown>).__briqueur = {
-  viewer,
-  get result() { return result; },
-  async usePhotos(files: File[]) {
-    photos = [];
-    for (const f of files) photos.push(await loadPhoto(f));
-    refreshMasks();
-    updatePhotoSource();
-    await generate();
-  },
-  async useShapeWithPhoto(model: File, photo: File) {
-    const obj = await loadModelFile(model);
-    const cut = (await loadCutout(null, photo)) ?? undefined;
-    setSource({ kind: 'model', obj, name: model.name, cutout: cut });
-    await generate();
-    return { hasCutout: !!cut, ownColors: hasOwnColors(obj) };
-  },
-  setAiPhoto(f: File) {
-    const dt = new DataTransfer();
-    dt.items.add(f);
-    const input = $<HTMLInputElement>('aiLibrary');
-    input.files = dt.files;
-    input.dispatchEvent(new Event('change'));
-  },
-  demo: () => { setSource({ kind: 'demo' }); return generate(); },
-};
+// accès pour les tests
+(window as unknown as Record<string, unknown>).__briqueur = { MODELS, search };

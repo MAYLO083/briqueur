@@ -1,9 +1,10 @@
 # Briqueur
 
-Transforme un objet réel (photos) ou un modèle 3D en construction de briques compatibles LEGO®,
-avec aperçu 3D, notice couche par couche et liste des pièces.
+Tape le nom d'un objet (« une fleur », « une voiture bleue », « une maison ») : Briqueur te propose un
+modèle en briques compatibles LEGO®, avec la liste illustrée des pièces et une notice de montage
+étape par étape, comme dans une boîte achetée en magasin.
 
-100 % dans le navigateur : aucun serveur, aucune IA payante, aucun coût d'hébergement.
+Site : https://maylo083.github.io/briqueur/ (installable sur iPhone : Safari → Partager → Sur l'écran d'accueil).
 
 ## Lancer en local
 
@@ -12,30 +13,32 @@ npm install
 npm run dev
 ```
 
-Puis ouvrir http://localhost:5173
+## Organisation
 
-## Comment ça marche
+| Dossier / fichier | Rôle |
+|---|---|
+| `src/models/*.ts` | Les modèles, conçus pièce par pièce et découpés en étapes. |
+| `src/model.ts` | Pose des pièces sur la grille (tenons / plaques), vérification automatique, inventaire. |
+| `src/parts.ts` | Catalogue des pièces (nom, empreinte, hauteur, origine LDraw). |
+| `src/colors.ts` | Couleurs officielles (codes LDraw / Rebrickable) et mots de couleur de la recherche. |
+| `src/ldraw.ts` | Chargement des pièces 3D réelles, vignettes des pièces et des modèles. |
+| `src/viewer.ts` | Vue 3D de la notice : pièces qui se posent, caméra qui suit la construction. |
+| `src/main.ts` | Accueil + recherche, fiche du modèle, notice. |
+| `public/ldraw/` | Pièces 3D empaquetées (bibliothèque LDraw). |
+| `tools/ldraw.mjs` | Outil : mesurer et empaqueter des pièces depuis la bibliothèque LDraw complète. |
+| `tools/validate.ts` | Outil : vérifie tous les modèles (aucune pièce qui se traverse, tout est emboîté, un seul bloc). |
 
-| Étape | Fichier | Principe |
-|---|---|---|
-| 1 photo → 3D (IA sur l'appareil, par défaut) | `src/onDevice.ts`, `src/photoColor.ts` | Deux IA open source exécutées dans le navigateur (WebGPU ou WASM) et hébergées avec l'appli dans `public/models/` : ISNet (détourage, AGPL-3.0) et Depth Anything V2 Small (relief, Apache-2.0). Volume reconstruit depuis le relief, arrière déduit par symétrie, couleurs projetées depuis la photo (seules les couleurs dominantes passent à l'arrière). Gratuit, illimité, la photo ne quitte pas l'appareil. |
-| 1 photo → 3D (Hugging Face, option) | `src/ai3d.ts`, `src/photoColor.ts` | IA open source gratuites hébergées sur Hugging Face (TRELLIS, TRELLIS 2, TripoSG, Hunyuan3D 2), essayées dans l'ordre. Si l'IA ne renvoie que la forme, l'appli la colorie avec la photo. Quota gratuit limité sans compte : un jeton Hugging Face gratuit (Options avancées) en donne beaucoup plus. |
-| Photos 360° → 3D | `src/silhouette.ts` | Sculpture par silhouettes : détourage du fond uni, intersection des silhouettes, couleurs projetées depuis les photos les mieux éclairées. Sens de rotation détecté automatiquement (cohérence des couleurs). |
-| Modèle 3D → voxels | `src/meshVoxel.ts` | Import .glb/.gltf/.obj/.stl/.ply (scans Polycam, Scaniverse…), échantillonnage des triangles avec textures et couleurs. |
-| Voxels | `src/voxel.ts` | Remplissage, évidement (paroi de 1 ou 2), recadrage, couleurs LEGO (CIELAB), nettoyage. |
-| Pièces | `src/bricks.ts` | Découpage couche par couche en briques/plaques standard (1x1 à 2x8), joints croisés, réparation automatique des pièces non reliées. |
-| Affichage | `src/render.ts`, `src/plan.ts` | Three.js aux vraies proportions (8 mm × 9,6 mm), notice avec plan vu de dessus. |
+## Ajouter un modèle
 
-## Mettre en ligne gratuitement
-
-```powershell
-npm run build
-```
-
-Le dossier `dist/` est un site statique : il suffit de le déposer sur GitHub Pages, Cloudflare Pages
-ou Netlify (offres gratuites).
+1. Créer `src/models/<nom>.ts` en posant les pièces avec `at(pièce, couleur, x, y, z, rotation)`
+   (x, z en tenons ; y en plaques, 1 brique = 3 plaques ; l'avant du modèle est du côté z = 0).
+2. L'ajouter dans `src/models/index.ts`.
+3. Vérifier : `node tools/validate.ts`.
+4. Nouvelle pièce ? L'ajouter à `src/parts.ts` puis l'empaqueter
+   (`LDRAW_DIR=<dossier ldraw> node tools/ldraw.mjs pack <référence>`), bibliothèque sur https://library.ldraw.org.
 
 ## Mentions
 
 LEGO® est une marque du groupe LEGO, qui ne parraine ni n'approuve ce projet.
-Références de pièces et de couleurs : [Rebrickable](https://rebrickable.com).
+Modèles 3D des pièces : bibliothèque LDraw, licence CC BY 4.0 (https://www.ldraw.org).
+Références de pièces et de couleurs : Rebrickable.
